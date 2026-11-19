@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>परिवार आवाज़</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#fff4e2;--card:#fff;--ink:#2b1d0e;--g:#1f9d4d;--r:#d62828;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1d1710;--card:#2e2418;--ink:#fff1dc}}
+:root[data-theme="dark"]{--bg:#1d1710;--card:#2e2418;--ink:#fff1dc}
+html{height:100%;scroll-padding-top:env(safe-area-inset-top,0px)}
+body{height:100%;margin:0;background:var(--bg);color:var(--ink);font:700 28px/1.45 'Noto Sans Devanagari','Nirmala UI','Mangal',sans-serif}
+#root{height:100%;max-width:480px;margin:0 auto;position:relative}
+button{font:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.home{display:grid;grid-template-columns:1fr 1fr;gap:30px 10px;padding:28px 12px;justify-items:center;align-content:center;height:100%;box-sizing:border-box;overflow:auto}
+.home .av:last-child{grid-column:1/-1}
+.av{position:relative;width:140px;height:140px;border:0;padding:0;background:none;border-radius:50%}
+.av img{width:100%;height:100%;border-radius:50%;object-fit:cover;border:5px solid var(--card);box-sizing:border-box;display:block}
+.dot{position:absolute;top:0;right:0;width:36px;height:36px;border-radius:50%;background:var(--r);border:5px solid #fff;box-sizing:border-box}
+.glow img{animation:glow 1.1s infinite}
+@keyframes glow{0%,100%{box-shadow:0 0 6px 2px #f4a21c}50%{box-shadow:0 0 36px 16px #f4a21c}}
+.chat{display:flex;flex-direction:column;align-items:center;height:100%;box-sizing:border-box;padding:10px 14px 22px;gap:14px;overflow:auto}
+.back{position:absolute;left:8px;top:8px;width:76px;height:76px;border-radius:50%;border:0;background:var(--card);color:var(--ink);font-size:46px;z-index:2}
+.back:disabled{opacity:.35}
+.card{background:var(--card);border-radius:26px;padding:16px 18px;width:100%;box-sizing:border-box;text-align:center;box-shadow:0 3px 14px rgba(0,0,0,.14)}
+.big{font-size:60px;line-height:1.1}
+.btn{border:0;border-radius:70px;color:#fff;padding:14px 32px;background:var(--g);min-height:84px}
+.btn.r{background:var(--r)}
+.play{min-width:240px}
+.yn{display:flex;gap:16px;margin-top:auto;width:100%;justify-content:center}
+.yn .btn{flex:1;font-size:40px}
+.mic{margin-top:auto;width:128px;height:128px;min-height:128px;border-radius:50%;border:0;background:var(--g);color:#fff;font-size:64px;padding:0;box-shadow:0 5px 18px rgba(0,0,0,.3)}
+.mic:disabled{opacity:.4}
+.mic.rec{background:var(--r);animation:pulse .9s infinite}
+@keyframes pulse{0%,100%{transform:scale(1);box-shadow:0 0 0 0 rgba(214,40,40,.6)}50%{transform:scale(1.1);box-shadow:0 0 0 24px rgba(214,40,40,0)}}
+.tag{opacity:.8}
+.dev{position:fixed;top:calc(env(safe-area-inset-top,0px) + 2px);right:2px;opacity:.15;z-index:9}
+.dev button{font-size:18px;border:0;background:none}
+.fam{position:fixed;inset:0;background:var(--bg);z-index:8;padding:calc(env(safe-area-inset-top,0px) + 40px) 14px 20px;overflow:auto;font:500 18px/1.5 system-ui,sans-serif;max-width:480px;margin:0 auto}
+.fam .fb{background:var(--card);border-radius:14px;padding:12px;margin:10px 0}
+.fam button{font-size:18px;padding:8px 14px;border-radius:10px;border:0;background:var(--g);color:#fff}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script>
+const {useState,useRef,useEffect}=React, h=React.createElement;
+const av=(a,b)=>'data:image/svg+xml;utf8,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="'+a+'"/><circle cx="50" cy="38" r="18" fill="'+b+'"/><path d="M14 100c0-24 16-36 36-36s36 12 36 36z" fill="'+b+'"/></svg>');
+/* ===== EDIT HERE: put a real photo URL / data URI in `photo`; `name` is spoken aloud (Devanagari); `fam` is only for Family View ===== */
+const CONTACTS=[
+{id:1,name:'राजेश जी',fam:'Papa',photo:'',col:['#e76f51','#ffe8d6'],
+ orig:'Bijli ka bill online pay kar diya, ab tension ki koi baat nahi, doctor ka appointment kal 11 baje hai',
+ hi:'बिजली का बिल भर दिया है। अब चिंता की कोई बात नहीं। डॉक्टर से मिलने का समय कल 11 बजे है।'},
+{id:2,name:'अमित',fam:'Amit',photo:'',col:['#2a9d8f','#e0fbf6'],
+ orig:'Mummy kal evening tak pahunch jaunga, genuinely tension mat lo',
+ hi:'मम्मी, कल शाम तक पहुँच जाऊँगा, सच में, चिंता मत करो।'},
+{id:3,name:'प्रिया',fam:'Priya',photo:'',col:['#9b5de5','#f3e8ff'],
+ orig:'Mummy maine aapki medicine ka parcel book kar diya hai, tracking ka link phone pe aayega',
+ hi:'मम्मी, मैंने आपकी दवा का पार्सल भेज दिया है। उसकी खबर फ़ोन पर आएगी।'},
+{id:4,name:'सुनील',fam:'Sunil',photo:'',col:['#457b9d','#e3f2fd'],
+ orig:'Mummy aaj office mein meeting hai, raat 8 baje call karunga, please dinner time pe khana kha lena',
+ hi:'मम्मी, आज दफ़्तर में बैठक है। रात 8 बजे फ़ोन करूँगा। कृपया खाने के समय पर खाना खा लेना।'},
+{id:5,name:'पूजा',fam:'Pooja',photo:'',col:['#e5989b','#fff0f3'],
+ orig:'Mummy Sunday ko hum sab family function ke liye ghar aa rahe hain, plz ready rehna',
+ hi:'मम्मी, रविवार को हम सब परिवार के कार्यक्रम के लिए घर आ रहे हैं। तैयार रहना।'}];
+const pic=c=>c.photo||av(c.col[0],c.col[1]);
+const C=id=>CONTACTS.find(c=>c.id===id);
+const synth=window.speechSynthesis;
+if(synth)synth.getVoices();
+const say=(t,rate)=>new Promise(res=>{
+  if(!synth)return res();
+  synth.cancel();
+  const u=new SpeechSynthesisUtterance(t);u.lang='hi-IN';u.rate=rate||.85;
+  const v=synth.getVoices().find(v=>/^hi/i.test(v.lang));if(v)u.voice=v;
+  u.onend=u.onerror=()=>res();
+  synth.speak(u);
+  setTimeout(res,3000+t.length*250);
+});
+const play=u=>{synth&&synth.cancel();new Audio(u).play().catch(()=>{})};
+const PROMPT='Rewrite this Hinglish message into simple Hindi in Devanagari for an elderly reader. Rules: replace every English word with a common Hindi word; keep names, numbers and times; never add or drop meaning; use short sentences ending with ।. Output only the Hindi text, with no Latin letters and no explanation.\n\nMessage: ';
+async function rewrite(c){
+  let s=null;
+  try{s=window.claude&&await claude.use('sample')}catch(e){}
+  if(!s)return {t:c.hi};               // no LLM available: pre-written rewrite
+  try{
+    const r=await s(PROMPT+c.orig,{cache:false,modelTier:'quick'});
+    const t=(r.text||'').trim();
+    if(/[\u0900-\u097F]/.test(t)&&!/[A-Za-z]/.test(t))return {t};
+  }catch(e){}
+  return {t:null};                      // failed: caller reads the original aloud
+}
+let ynRec=null;
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+const stopYN=()=>{try{ynRec&&ynRec.abort()}catch(e){}ynRec=null};
+const listenYN=()=>new Promise(res=>{
+  if(!SR||!navigator.onLine)return res(null);
+  const r=ynRec=new SR();r.lang='hi-IN';r.interimResults=false;
+  const to=setTimeout(()=>{stopYN();res(null)},6000);
+  r.onresult=e=>{clearTimeout(to);const t=e.results[0][0].transcript;
+    res(/नहीं|नही|नहि|nahi|^\s*ना\s*$/i.test(t)?'no':/हाँ|हां|हा|ठीक|जी|haan|yes|ok/i.test(t)?'yes':null)};
+  r.onerror=r.onend=()=>{clearTimeout(to);res(null)};
+  try{r.start()}catch(e){res(null)}
+});
+function record(){return new Promise(async res=>{
+  let st;
+  try{st=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){return res({denied:true})}
+  const chunks=[],mr=new MediaRecorder(st);mr.ondataavailable=e=>chunks.push(e.data);
+  const ctx=new (window.AudioContext||window.webkitAudioContext)(),an=ctx.createAnalyser();
+  ctx.createMediaStreamSource(st).connect(an);
+  const buf=new Uint8Array(an.fftSize),t0=Date.now();
+  let heard=false,last=t0,done=false,text='',conf=[],rec=null,iv;
+  const finish=()=>{if(done)return;done=true;clearInterval(iv);try{rec&&rec.stop()}catch(e){}if(mr.state!=='inactive')mr.stop()};
+  mr.onstop=()=>{st.getTracks().forEach(t=>t.stop());ctx.close();
+    setTimeout(()=>res({blob:new Blob(chunks,{type:mr.mimeType}),text:text.trim(),heard,noSR:!SR,
+      conf:conf.length?conf.reduce((a,b)=>a+b)/conf.length:null}),350)};
+  if(SR&&navigator.onLine){
+    rec=new SR();rec.lang='hi-IN';rec.continuous=true;rec.interimResults=true;
+    rec.onresult=e=>{let s='';conf=[];for(const r of e.results){s+=r[0].transcript+' ';if(r.isFinal&&r[0].confidence>0)conf.push(r[0].confidence)}
+      text=s;last=Date.now();heard=true};
+    rec.onerror=()=>{};try{rec.start()}catch(e){}
+  }
+  mr.start();
+  iv=setInterval(()=>{
+    an.getByteTimeDomainData(buf);let m=0;for(const v of buf)m=Math.max(m,Math.abs(v-128));
+    const n=Date.now();if(m>12){heard=true;last=n}
+    if(n-t0>60000||(heard&&n-last>2000)||(!heard&&n-t0>5000))finish();
+  },100);
+})}
+
+function App(){
+  const [msgs,setMsgs]=useState([]),[cid,setCid]=useState(null),[ph,setPh]=useState('idle'),[cf,setCf]=useState(null),[fam,setFam]=useState(false);
+  const mr=useRef(),busy=useRef(false),ans=useRef(null),rw=useRef({}),nx=useRef(0);
+  mr.current=msgs;
+  const upd=(id,p)=>setMsgs(ms=>ms.map(m=>m.id===id?{...m,...p}:m));
+  const latest=(id,from)=>[...msgs].reverse().find(m=>m.cid===id&&m.from===from);
+  useEffect(()=>{const f=()=>setMsgs(ms=>ms.map(m=>m.queued?{...m,queued:false}:m));
+    addEventListener('online',f);return()=>removeEventListener('online',f)},[]);
+
+  async function sim(){                       // hidden dev button: incoming message
+    const c=CONTACTS[nx.current++%5];
+    setMsgs(ms=>[...ms.filter(m=>!(m.cid===c.id&&m.from==='them')),{id:'t'+Date.now(),cid:c.id,from:'them',orig:c.orig,unread:true}]);
+    rw.current[c.id]=rewrite(c);              // start the rewrite early
+    await say(c.name+' का संदेश आया है।');
+  }
+  async function open(c){
+    setCid(c.id);setPh('idle');setCf(null);
+    const m=mr.current.find(m=>m.cid===c.id&&m.from==='them'&&m.unread);
+    if(!m)return;
+    upd(m.id,{unread:false});setPh('think');
+    const r=await Promise.race([rw.current[c.id]||rewrite(c),new Promise(r=>setTimeout(()=>r(null),5000))]);
+    const t=r&&r.t||null;
+    upd(m.id,{simple:t,done:true});setPh('idle');
+    await say(t||m.orig);                     // fallback: read original with Hindi voice
+  }
+  async function yn(q,text){
+    let done=false;const p=new Promise(r=>{ans.current=r});
+    setCf({text});setPh('confirm');
+    for(let i=0;i<2;i++){
+      const a=await Promise.race([p,(async()=>{await say(i?'हाँ या नहीं बोलिए, या बटन दबाइए।':q);if(done)return null;return listenYN()})()]);
+      if(a){done=true;stopYN();return a}
+    }
+    const a=await p;done=true;return a;       // after two tries: buttons only
+  }
+  const answer=v=>{synth&&synth.cancel();stopYN();ans.current&&ans.current(v)};
+  const send=(id,r,mode)=>setMsgs(ms=>[...ms,{id:'m'+Date.now(),cid:id,from:'me',mode,text:mode==='t'?r.text:'',url:URL.createObjectURL(r.blob),queued:mode==='q'}]);
+  async function reply(){
+    if(busy.current)return;busy.current=true;
+    const id=cid;
+    try{
+      let empties=0,nos=0,msg='बोलिए।';
+      if(!navigator.onLine){setPh('offline');await say('इंटरनेट नहीं है, आवाज़ बाद में भेजेंगे');}
+      for(;;){
+        if(navigator.onLine)setPh('listen');
+        await say(msg);
+        const r=await record();
+        if(r.denied){setPh('nomic');await say('माइक चालू नहीं है');break}
+        if(!navigator.onLine){if(r.heard)send(id,r,'q');break}
+        const voiceOnly=async()=>{send(id,r,'v');await say('आपकी आवाज़ भेज दी।')};
+        if(r.noSR||(!r.text&&++empties>2)){
+          if(r.heard&&await yn('क्या मैं सिर्फ़ आवाज़ भेज दूँ?','')==='yes')await voiceOnly();
+          break;
+        }
+        if(!r.text){msg='मुझे ठीक से सुनाई नहीं दिया। फिर से बोलिए।';continue}
+        if(r.conf!==null&&r.conf<0.6){await voiceOnly();break}
+        const a=await yn('आपने कहा: '+r.text+'। क्या मैं भेज दूँ?',r.text);
+        if(a==='yes'){send(id,r,'t');await say('भेज दिया।');break}
+        if(++nos>=2){await voiceOnly();break}
+        msg='ठीक है। फिर से बोलिए।';
+      }
+    }finally{busy.current=false;setPh(p=>p==='nomic'||p==='offline'?p:'idle')}
+  }
+
+  const view=cid==null?
+    h('div',{className:'home'},CONTACTS.map(c=>{
+      const un=msgs.some(m=>m.cid===c.id&&m.from==='them'&&m.unread);
+      return h('button',{key:c.id,className:'av'+(un?' glow':''),onClick:()=>open(c)},
+        h('img',{src:pic(c),alt:''}),un&&h('span',{className:'dot'}))})):
+    (()=>{
+      const c=C(cid),them=latest(cid,'them'),me=latest(cid,'me'),lock=ph==='listen'||ph==='confirm';
+      return h('div',{className:'chat'},
+        h('button',{className:'back',disabled:lock,onClick:()=>{synth&&synth.cancel();setCid(null)}},'←'),
+        h('div',{className:'av',style:{cursor:'default'}},h('img',{src:pic(c),alt:''})),
+        them&&them.done&&h('div',{className:'card'},
+          them.simple?h('div',null,them.simple):h('div',{className:'big'},'🔊'),
+          h('button',{className:'btn play',onClick:()=>say(them.simple||them.orig)},'🔊 सुनिए')),
+        ph==='think'&&h('div',{className:'card'},h('div',{className:'big'},'⏳'),'थोड़ा रुकिए…'),
+        ph==='listen'&&h('div',{className:'card'},h('div',{className:'big'},'🎤'),'बोलिए…'),
+        ph==='nomic'&&h('div',{className:'card'},h('div',{className:'big'},'🎤🚫'),'माइक चालू नहीं है'),
+        ph==='offline'&&h('div',{className:'card'},h('div',{className:'big'},'📶🚫'),'इंटरनेट नहीं है, आवाज़ बाद में भेजेंगे'),
+        ph==='confirm'&&cf&&h('div',{className:'card'},cf.text?h('div',null,cf.text):h('div',{className:'big'},'🎤'),
+          h('div',null,cf.text?'क्या मैं भेज दूँ?':'सिर्फ़ आवाज़ भेज दूँ?')),
+        me&&ph!=='confirm'&&h('div',{className:'card'},
+          h('button',{className:'btn play',onClick:()=>play(me.url)},'▶ 🎤'),
+          me.mode==='t'&&h('div',null,me.text),
+          h('div',{className:'tag'},(me.mode==='t'?'अनुमानित':'सिर्फ आवाज़')+(me.queued?' ⏳':''))),
+        ph==='confirm'?
+          h('div',{className:'yn'},
+            h('button',{className:'btn',onClick:()=>answer('yes')},'✔ हाँ'),
+            h('button',{className:'btn r',onClick:()=>answer('no')},'✖ नहीं')):
+          h('button',{className:'mic'+(ph==='listen'?' rec':''),disabled:ph==='think'||ph==='listen',onClick:reply},'🎤'));
+    })();
+
+  return h(React.Fragment,null,view,
+    h('div',{className:'dev'},h('button',{onClick:sim},'📨'),h('button',{onClick:()=>setFam(!fam)},'👪')),
+    fam&&h('div',{className:'fam'},h('b',null,'Family View (recipient side). Tap 👪 again to close.'),
+      msgs.filter(m=>m.from==='me').length===0&&h('p',null,'No replies sent yet.'),
+      msgs.filter(m=>m.from==='me').map(m=>h('div',{key:m.id,className:'fb'},
+        h('div',null,'To: '+C(m.cid).fam+(m.queued?'  (queued, no internet)':'')),
+        m.mode==='t'?h('div',{style:{fontSize:22,margin:'6px 0'}},m.text+'  (approx. text from her voice)'):h('div',{style:{margin:'6px 0'}},'Voice note only'),
+        h('button',{onClick:()=>play(m.url)},'▶ Play her voice')))));
+}
+ReactDOM.createRoot(document.getElementById('root')).render(h(App));
+</script>
+</body>
+</html>
