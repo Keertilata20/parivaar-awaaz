@@ -1,6 +1,6 @@
 # परिवार आवाज़ (Parivaar Awaaz)
 
-**परिवार आवाज़** is a mobile-first, elderly-friendly family messaging prototype. It presents family members as large, simple avatar buttons and uses Hindi text, speech, and voice controls to make reading and replying easier.
+**परिवार आवाज़** is a mobile-first, elderly-friendly family messaging prototype. It presents family members as large, simple avatar buttons and uses Hindi text, speech and voice controls to make reading and replying easier.
 
 The application is currently delivered as a single self-contained HTML file: [`parivaar-awaaz.html`](./parivaar-awaaz.html).
 
