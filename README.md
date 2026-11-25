@@ -6,7 +6,7 @@ The application is currently delivered as a single self-contained HTML file: [`p
 
 ## What the prototype does
 
-- Shows five family contacts as large circular avatars.
+- Shows family contacts as large circular avatars.
 - Highlights contacts with a red notification dot and an animated glow when a new message arrives.
 - Converts predefined Hinglish messages into short, simple Hindi for an elderly reader.
 - Reads messages aloud with the browser's Hindi text-to-speech voice (`hi-IN`).
