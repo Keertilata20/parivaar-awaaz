@@ -46,8 +46,8 @@ async function addIncoming(contactId, original, adapted = '') {
   state.mode = 'mother';
   render();
   const spokenText = `${contact.spokenName} का संदेश आया है। ${message.adapted || message.original}`;
-  const result = await readAloud(spokenText);
-  if (!result.ok) toast('संदेश सुनने के लिए “संदेश सुनें” दबाएँ।');
+  const speechResult = await readAloud(spokenText);
+  if (!speechResult.ok) toast('संदेश सुनने के लिए “संदेश सुनें” दबाएँ।');
   return message;
 }
 
