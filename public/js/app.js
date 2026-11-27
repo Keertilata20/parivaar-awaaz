@@ -47,7 +47,9 @@ async function addIncoming(contactId, original, adapted = '') {
   render();
   const spokenText = `${contact.spokenName} का संदेश आया है। ${message.adapted || message.original}`;
   const speechResult = await readAloud(spokenText);
-  if (!speechResult.ok) toast('संदेश सुनने के लिए “संदेश सुनें” दबाएँ।');
+  if (!speechResult.ok && !['no-voice','failed','interrupted','cancelled'].includes(speechResult.status)) {
+    toast('संदेश सुनने के लिए “संदेश सुनें” दबाएँ।');
+  }
   return message;
 }
 
@@ -57,13 +59,15 @@ async function readAloud(text) {
   state.isSpeaking = true;
   render();
   const result = await speak(text);
+  console.info('Parivaar Awaaz TTS result:', { status:result.status || 'unknown', reason:result.reason || null, voice:result.voice || null });
   if (token === state.speechToken) {
     state.isSpeaking = false;
     render();
   }
   if (token !== state.speechToken) return result;
-  if (result.ok && !result.voice) toast('इस उपकरण में हिंदी आवाज़ नहीं मिली; सुनाई देने वाली आवाज़ अलग हो सकती है।');
-  else if (!result.ok && !['interrupted','cancelled'].includes(result.reason)) toast('आवाज़ नहीं चल सकी। कृपया फिर कोशिश करें।');
+  if (result.status === 'no-voice') toast('इस ब्राउज़र में हिंदी आवाज़ उपलब्ध नहीं है।');
+  else if (result.status === 'failed') toast('हिंदी आवाज़ नहीं चल सकी। कृपया फिर कोशिश करें।');
+  else if (!result.ok && !['interrupted','cancelled'].includes(result.status || result.reason)) toast('आवाज़ नहीं चल सकी। कृपया फिर कोशिश करें।');
   return result;
 }
 

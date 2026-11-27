@@ -6,8 +6,6 @@ let activeSpeechFinish = null;
 let speechTimer = null;
 let speechRequestId = 0;
 let speechVoices = [];
-let voiceLoadAttempted = false;
-let voiceListReady = false;
 let chunks = [];
 let transcriptText = '';
 
@@ -20,7 +18,7 @@ function refreshVoices() {
 
 if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
   refreshVoices();
-  const onVoicesChanged = () => { voiceListReady = true; refreshVoices(); };
+  const onVoicesChanged = refreshVoices;
   if (window.speechSynthesis.addEventListener) window.speechSynthesis.addEventListener('voiceschanged', onVoicesChanged);
   else window.speechSynthesis.onvoiceschanged = onVoicesChanged;
 }
@@ -32,31 +30,37 @@ function hindiVoice() {
     || null;
 }
 
-function waitForHindiVoice(timeoutMs = 900) {
+function waitForHindiVoice(timeoutMs = 5000) {
   if (hindiVoice()) return Promise.resolve(true);
-  if (voiceListReady || voiceLoadAttempted) return Promise.resolve(false);
   const engine = synthesis();
   if (!engine) return Promise.resolve(false);
   return new Promise(resolve => {
     let settled = false;
+    let pollTimer = null;
+    let timeoutTimer = null;
     const finish = available => {
       if (settled) return;
       settled = true;
-      voiceLoadAttempted = true;
-      clearTimeout(timer);
-      engine.removeEventListener?.('voiceschanged', onChanged);
-      if (engine.onvoiceschanged === onChanged) engine.onvoiceschanged = null;
+      clearInterval(pollTimer);
+      clearTimeout(timeoutTimer);
+      if (engine.addEventListener) engine.removeEventListener?.('voiceschanged', checkVoices);
       resolve(available);
     };
-    const onChanged = () => {
-      voiceListReady = true;
-      refreshVoices();
-      finish(Boolean(hindiVoice()));
+    const checkVoices = () => {
+      if (hindiVoice()) finish(true);
     };
-    const timer = setTimeout(() => finish(Boolean(hindiVoice())), timeoutMs);
-    if (engine.addEventListener) engine.addEventListener('voiceschanged', onChanged);
-    else engine.onvoiceschanged = onChanged;
+    timeoutTimer = setTimeout(() => finish(Boolean(hindiVoice())), timeoutMs);
+    pollTimer = setInterval(checkVoices, 100);
+    if (engine.addEventListener) engine.addEventListener('voiceschanged', checkVoices);
   });
+}
+
+function voiceDetails(voice) {
+  return voice ? {
+    name:voice.name || '(unnamed)',
+    lang:voice.lang || '(unknown)',
+    localService:voice.localService ?? null,
+  } : null;
 }
 
 function finishSpeech(result, utterance) {
@@ -83,40 +87,60 @@ export function speechSupport() {
  * current one, while callers receive a settled result even when it is canceled.
  */
 export async function speak(text, { lang = 'hi-IN', rate = 0.88 } = {}) {
-  if (!synthesis() || !text?.trim()) return Promise.resolve({ ok:false, reason:'unsupported' });
+  if (!synthesis() || !text?.trim()) return { ok:false, status:'failed', reason:'unsupported' };
 
   const requestId = ++speechRequestId;
   const engine = synthesis();
   if (activeUtterance) {
     const previous = activeUtterance;
     engine.cancel();
-    finishSpeech({ ok:false, reason:'interrupted' }, previous);
+    finishSpeech({ ok:false, status:'interrupted', reason:'interrupted' }, previous);
   }
 
-  if (lang.toLowerCase() === 'hi-in' && !hindiVoice()) await waitForHindiVoice();
-  if (requestId !== speechRequestId) return { ok:false, reason:'interrupted' };
+  const normalizedLang = lang.toLowerCase();
+  if (normalizedLang === 'hi-in' && !hindiVoice()) await waitForHindiVoice();
+  if (requestId !== speechRequestId) return { ok:false, status:'interrupted', reason:'interrupted' };
 
   const utterance = new SpeechSynthesisUtterance(text.trim());
-  const voice = lang.toLowerCase() === 'hi-in' ? hindiVoice() : null;
+  const voice = normalizedLang === 'hi-in' ? hindiVoice() : null;
+  if (normalizedLang === 'hi-in' && !voice) {
+    const result = { ok:false, status:'no-voice', reason:'no-hindi-voice' };
+    console.warn('Parivaar Awaaz TTS: no Hindi voice available', { lang, triedForMs:5000 });
+    return result;
+  }
   utterance.lang = lang;
   utterance.rate = rate;
   if (voice) utterance.voice = voice;
+  const selectedVoice = voiceDetails(voice);
+  console.info('Parivaar Awaaz TTS: selected voice', selectedVoice || { name:'browser default', lang, localService:null });
 
   return new Promise(resolve => {
     activeUtterance = utterance;
     activeSpeechFinish = resolve;
-    utterance.onend = () => finishSpeech({ ok:true, voice:voice?.name || null }, utterance);
-    utterance.onerror = event => finishSpeech({ ok:false, reason:event.error || 'speech-error', voice:voice?.name || null }, utterance);
+    utterance.onstart = () => console.info('Parivaar Awaaz TTS: speech started', selectedVoice);
+    utterance.onend = () => {
+      console.info('Parivaar Awaaz TTS: utterance completed', selectedVoice);
+      finishSpeech({ ok:true, status:'completed', voice:selectedVoice }, utterance);
+    };
+    utterance.onerror = event => {
+      const result = { ok:false, status:'failed', reason:event.error || 'speech-error', voice:selectedVoice };
+      console.error('Parivaar Awaaz TTS: synthesis failed', result);
+      finishSpeech(result, utterance);
+    };
     const timeoutMs = Math.min(45000, Math.max(12000, Math.ceil(text.length * 260 / rate)));
     speechTimer = setTimeout(() => {
       if (activeUtterance !== utterance) return;
       engine.cancel();
-      finishSpeech({ ok:false, reason:'timeout', voice:voice?.name || null }, utterance);
+      const result = { ok:false, status:'failed', reason:'timeout', voice:selectedVoice };
+      console.error('Parivaar Awaaz TTS: synthesis failed', result);
+      finishSpeech(result, utterance);
     }, timeoutMs);
     try {
       engine.speak(utterance);
     } catch (error) {
-      finishSpeech({ ok:false, reason:error.name || 'speech-error', voice:voice?.name || null }, utterance);
+      const result = { ok:false, status:'failed', reason:error.name || 'speech-error', voice:selectedVoice };
+      console.error('Parivaar Awaaz TTS: synthesis failed', result);
+      finishSpeech(result, utterance);
     }
   });
 }
@@ -126,7 +150,7 @@ export function stopSpeaking() {
   if (activeUtterance) {
     const current = activeUtterance;
     synthesis()?.cancel();
-    finishSpeech({ ok:false, reason:'cancelled' }, current);
+    finishSpeech({ ok:false, status:'cancelled', reason:'cancelled' }, current);
   }
 }
 
