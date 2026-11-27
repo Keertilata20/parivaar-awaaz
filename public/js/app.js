@@ -1,244 +1,159 @@
-import { contacts, contactById } from './data/contacts.js';
-import { initialMessages } from './data/messages.js';
 import { renderFamily } from './components/familyView.js';
 import { renderMother } from './components/motherView.js';
-import { adaptMessage } from './services/rewrite.js';
+import { renderSettings } from './components/settingsView.js';
+import { api } from './services/api.js';
+import { adaptMessage, transliterateDevanagari } from './services/rewrite.js';
 import { speak, stopSpeaking, beginCapture, endCapture, cancelCapture, releaseCapture, speechSupport } from './services/speech.js';
 
-const root = document.getElementById('app');
-const state = {
-  mode:'family', activeContactId:'amit', selectedMessageId:'m1', messages:initialMessages.map(m=>({...m})),
-  voiceState:'idle', isSpeaking:false, speechToken:0, transcript:'', recordingSeconds:0, currentAudio:null, recognitionError:'', toast:'',
-};
-let toastTimer = null, recordingTimer = null, recordingLimitTimer = null;
-const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const root=document.getElementById('app');
+const state={profile:null,profiles:[],contacts:[],conversations:[],messages:[],activeContactId:null,activeConversationId:null,searchQuery:'',settingsOpen:false,loading:true,error:'',voiceState:'idle',isSpeaking:false,speechToken:0,transcript:'',recordingSeconds:0,currentAudio:null,recognitionError:'',toast:'',pollSnapshot:''};
+let toastTimer,recordingTimer,recordingLimitTimer,pollTimer,loadingWorkspace=false;
+const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const currentPreferences=()=>state.profile?.preferences||{};
+const activeContact=()=>state.contacts.find(contact=>contact.id===state.activeContactId)||state.contacts[0]||null;
 
-function toast(message) {
-  state.toast = message;
-  render();
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { state.toast=''; render(); }, 2400);
-}
-function getMessage(id) { return state.messages.find(m => m.id === id); }
-function render() {
-  const body = state.mode === 'family' ? renderFamily(state) : renderMother(state);
-  root.innerHTML = `<div class="app-shell">
-    <header class="topbar"><div class="brand"><div class="brand-mark">✳</div><div><div class="brand-name">Parivaar Awaaz</div><div class="brand-tag">Communication without barriers.</div></div></div>
-    <nav class="mode-switch" aria-label="Experience preview"><button class="${state.mode==='family'?'active':''}" data-action="switch-mode" data-mode="family">Standard</button><button class="${state.mode==='mother'?'active':''}" data-action="switch-mode" data-mode="mother">Voice-first</button></nav></header>
-    <main class="stage">${body}</main>
-    <div class="demo-tools"><button data-action="demo-incoming">＋ Simulate incoming message</button><button data-action="demo-reply">♫ Simulate voice reply</button><button data-action="reset-demo">↺ Reset demo</button></div>
-    <div class="demo-note">Prototype preview · Both experiences use the same conversations.</div>
-  </div>${state.toast?`<div class="toast" role="status">${escapeHtml(state.toast)}</div>`:''}`;
-}
-
-async function addIncoming(contactId, original, adapted = '') {
-  const contact = contactById(contactId);
-  const fallback = adapted || '';
-  const result = await adaptMessage(original, fallback);
-  const message = {
-    id:'msg-'+Date.now(), contactId, direction:'incoming', original,
-    adapted:result.text, adaptationSource:result.source, approximate:result.approximate,
-    time:new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}), unread:true, status:'received'
-  };
-  state.messages.push(message);
-  state.activeContactId = contactId;
-  state.selectedMessageId = message.id;
-  state.mode = 'mother';
-  render();
-  const spokenText = `${contact.spokenName} का संदेश आया है। ${message.adapted || message.original}`;
-  const speechResult = await readAloud(spokenText);
-  if (!speechResult.ok && !['no-voice','failed','interrupted','cancelled'].includes(speechResult.status)) {
-    toast('संदेश सुनने के लिए “संदेश सुनें” दबाएँ।');
+function showToast(message){state.toast=message;render();clearTimeout(toastTimer);toastTimer=setTimeout(()=>{state.toast='';render();},2800);}
+function setWorkspace(data,{announceNew=false}={}){
+  const snapshot=JSON.stringify(data);
+  if(snapshot===state.pollSnapshot){state.loading=false;state.error='';return;}
+  const previous=new Set(state.messages.map(message=>message.id));
+  state.profile=data.profile;state.profiles=data.profiles;state.contacts=data.contacts;state.conversations=data.conversations;state.messages=data.messages;
+  if(!state.activeContactId||!state.contacts.some(contact=>contact.id===state.activeContactId))state.activeContactId=state.contacts[0]?.id||null;
+  const selected=activeContact();state.activeConversationId=state.conversations.find(conversation=>conversation.participantIds.includes(state.profile.id)&&conversation.participantIds.includes(selected?.profileId))?.id||null;
+  if(state.profile.preferences.experience)state.mode=state.profile.preferences.experience;
+  state.pollSnapshot=snapshot;state.loading=false;state.error='';render();
+  const incoming=state.messages.filter(message=>!previous.has(message.id)&&message.recipientId===state.profile.id);
+  for(const message of incoming){
+    prepareIncoming(message,{announce:announceNew&&state.mode==='voice-first'});
+    const delivered=message.conversationId===state.activeConversationId?api.markRead(message.id,state.profile.id):api.markDelivered(message.id,state.profile.id);
+    delivered.catch(error=>console.warn('Could not update message delivery state',error));
   }
-  return message;
 }
-
-async function readAloud(text) {
-  if (['recording','starting','stopping'].includes(state.voiceState)) return { ok:false, reason:'recording' };
-  const token = ++state.speechToken;
-  state.isSpeaking = true;
-  render();
-  const result = await speak(text);
-  console.info('Parivaar Awaaz TTS result:', { status:result.status || 'unknown', reason:result.reason || null, voice:result.voice || null });
-  if (token === state.speechToken) {
-    state.isSpeaking = false;
-    render();
+async function loadWorkspace({announceNew=false}={}){
+  if(loadingWorkspace||!state.profile)return;
+  loadingWorkspace=true;
+  try{setWorkspace(await api.workspace(state.profile.id),{announceNew});}catch(error){state.error=error.message;state.loading=false;render();}finally{loadingWorkspace=false;}
+}
+async function bootstrap(){
+  try{
+    const profiles=await api.profiles();state.profiles=profiles;
+    if(!profiles.length)throw new Error('No profiles are available.');
+    const saved=sessionStorage.getItem('parivaar-profile');
+    const profile=profiles.find(item=>item.id===saved)||profiles[0];state.profile=profile;
+    await loadWorkspace();
+    if(!state.activeConversationId&&activeContact())await selectContact(activeContact().id,false);
+    pollTimer=setInterval(()=>loadWorkspace({announceNew:true}),2500);
+  }catch(error){state.loading=false;state.error=error.message;render();}
+}
+function render(){
+  if(!root)return;
+  if(state.loading){root.innerHTML='<main class="app-shell"><div class="loading-state">Opening your conversations…</div></main>';return;}
+  const common={profile:state.profile,profiles:state.profiles,contacts:state.contacts,messages:state.messages,activeContactId:state.activeContactId,activeConversationId:state.activeConversationId,profileId:state.profile?.id,searchQuery:state.searchQuery,voiceState:state.voiceState,isSpeaking:state.isSpeaking,transcript:state.transcript,recordingSeconds:state.recordingSeconds,currentAudioUrl:state.currentAudio,recognitionError:state.recognitionError};
+  const body=state.mode==='standard'?renderFamily(common):renderMother(common);
+  const profileOptions=state.profiles.map(profile=>`<option value="${esc(profile.id)}" ${profile.id===state.profile.id?'selected':''}>${esc(profile.displayName)}</option>`).join('');
+  root.innerHTML=`<div class="app-shell"><header class="topbar"><a class="brand" href="/" aria-label="Parivaar Awaaz home"><span class="brand-mark">✳</span><span><span class="brand-name">Parivaar Awaaz</span><span class="brand-tag">Communication without barriers.</span></span></a><div class="topbar-actions"><label class="profile-picker"><span>Using</span><select id="profile-picker" aria-label="Current profile">${profileOptions}</select></label><nav class="mode-switch" aria-label="Choose experience"><button class="${state.mode==='standard'?'active':''}" data-action="switch-mode" data-mode="standard">Standard</button><button class="${state.mode==='voice-first'?'active':''}" data-action="switch-mode" data-mode="voice-first">Voice-first</button></nav></div></header><main class="stage">${state.error?`<div class="error-state"><strong>Could not load your messages.</strong><span>${esc(state.error)}</span><button class="secondary-btn" data-action="retry">Try again</button></div>`:body}</main><footer class="app-footer">Same people, conversations and messages in either experience. <button data-action="open-settings">Profile & preferences</button></footer></div>${state.settingsOpen?renderSettings(common):''}${state.toast?`<div class="toast" role="status">${esc(state.toast)}</div>`:''}`;
+}
+async function selectContact(id,create=true){
+  state.activeContactId=id;const contact=state.contacts.find(item=>item.id===id);if(!contact)return;
+  try{let conversation=state.conversations.find(item=>item.participantIds.includes(state.profile.id)&&item.participantIds.includes(contact.profileId));if(!conversation&&create)conversation=await api.ensureConversation(state.profile.id,id);state.activeConversationId=conversation?.id||null;render();await markConversationRead();}catch(error){showToast(error.message);}
+}
+async function markConversationRead(){
+  const incoming=state.messages.filter(message=>message.conversationId===state.activeConversationId&&message.recipientId===state.profile.id&&!message.delivery?.[state.profile.id]?.readAt);
+  for(const message of incoming){try{await api.markRead(message.id,state.profile.id);}catch(error){console.warn('Could not mark message read',error);}}
+  if(incoming.length)await loadWorkspace();
+}
+async function displayText(message){
+  const pref=currentPreferences();
+  if(pref.preferredLanguage==='original'||!pref.simplifyIncoming)return {text:message.originalText,language:'original',source:'original',approximate:false};
+  const stored=message.adaptations?.[state.profile.id];
+  const adapted=stored?.text?stored:await adaptMessage(message.originalText);
+  if(!adapted.text)return {text:message.originalText,language:'original',source:'fallback-unavailable',approximate:true};
+  let text=adapted.text,script='Devanagari';
+  if(pref.preferredScript==='Latin'&&adapted.script!=='Latin'){text=transliterateDevanagari(text);script='Latin';}
+  const result={...adapted,text,language:'hi',script};
+  if(!stored?.text){
+    try{await api.saveAdaptation(message.id,state.profile.id,{...adapted,text:adapted.text,script:'Devanagari'});await loadWorkspace();}catch(error){console.warn('Could not save message adaptation',error);}
   }
-  if (token !== state.speechToken) return result;
-  if (result.status === 'no-voice') toast('इस ब्राउज़र में हिंदी आवाज़ उपलब्ध नहीं है।');
-  else if (result.status === 'failed') toast('हिंदी आवाज़ नहीं चल सकी। कृपया फिर कोशिश करें।');
-  else if (!result.ok && !['interrupted','cancelled'].includes(result.status || result.reason)) toast('आवाज़ नहीं चल सकी। कृपया फिर कोशिश करें।');
   return result;
 }
-
-function clearRecordingTimers() {
-  clearInterval(recordingTimer);
-  clearTimeout(recordingLimitTimer);
-  recordingTimer = null;
-  recordingLimitTimer = null;
+async function prepareIncoming(message,{announce=false}={}){
+  const adapted=await displayText(message);if(announce&&adapted.text){const contact=state.contacts.find(item=>item.profileId===message.senderId);await readAloud(`${contact?.displayName||'आपके अपने'} का संदेश आया है। ${adapted.text}`);}
 }
-
-function revokeAudio(url) {
-  if (url?.startsWith('blob:')) URL.revokeObjectURL(url);
+async function textForMessage(message){
+  if(message.senderId===state.profile.id)return message.originalText||message.transcription?.text||'';
+  return (await displayText(message)).text;
 }
-
-function makeDemoAudio() {
-  // A short generated tone is used only for the simulated voice-note control.
-  const sampleRate = 8000, duration = 0.35, samples = Math.floor(sampleRate*duration);
-  const buffer = new ArrayBuffer(44 + samples*2), view = new DataView(buffer);
-  const write = (offset, text) => [...text].forEach((ch,i)=>view.setUint8(offset+i,ch.charCodeAt(0)));
-  write(0,'RIFF'); view.setUint32(4,36+samples*2,true); write(8,'WAVE'); write(12,'fmt ');
-  view.setUint32(16,16,true); view.setUint16(20,1,true); view.setUint16(22,1,true);
-  view.setUint32(24,sampleRate,true); view.setUint32(28,sampleRate*2,true); view.setUint16(32,2,true); view.setUint16(34,16,true);
-  write(36,'data'); view.setUint32(40,samples*2,true);
-  for(let i=0;i<samples;i++) view.setInt16(44+i*2,Math.sin(2*Math.PI*440*i/sampleRate)*1200*Math.sin(Math.PI*i/samples),true);
-  return new Blob([buffer],{type:'audio/wav'});
+async function readAloud(text){
+  if(!text||['recording','starting','stopping'].includes(state.voiceState))return;
+  const token=++state.speechToken;state.isSpeaking=true;render();
+  const result=await speak(text,{lang:currentPreferences().speechLanguage||'hi-IN',rate:Number(currentPreferences().speechRate)||0.88});
+  if(token===state.speechToken){state.isSpeaking=false;render();}
+  console.info('Parivaar Awaaz speech result',{status:result.status,voice:result.voice||null,reason:result.reason||null});
+  if(result.status==='no-voice')showToast('इस उपकरण में हिंदी आवाज़ नहीं मिली; सुनाई देने वाली आवाज़ अलग हो सकती है।');
+  else if(result.status==='failed')showToast('आवाज़ चल नहीं सकी। मूल संदेश पढ़ने या फिर कोशिश करने के लिए उपलब्ध है।');
+  return result;
 }
-
-async function startRecording() {
-  if (state.voiceState === 'recording') return stopRecording();
-  if (['starting','stopping'].includes(state.voiceState) || state.isSpeaking) return;
-  stopSpeaking();
-  state.voiceState='starting'; state.transcript=''; state.recordingSeconds=0; state.recognitionError=''; render();
-  try {
-    // Finish the spoken cue before opening the microphone so speech and capture never overlap.
-    await speak('बोलिए।');
-    await beginCapture({
-      onTranscript:text => { state.transcript=text; render(); },
-      onRecognitionError:error => { state.recognitionError=error; render(); },
-    });
-    state.voiceState='recording'; render();
-    recordingTimer=setInterval(()=>{state.recordingSeconds++; render();},1000);
-    recordingLimitTimer=setTimeout(()=>stopRecording(),60000);
-  } catch (error) {
-    await releaseCapture();
-    state.voiceState='idle'; render();
-    const denied = error.name==='NotAllowedError' || error.name==='PermissionDeniedError';
-    toast(error.message==='MIC_UNAVAILABLE'?'इस ब्राउज़र में माइक उपलब्ध नहीं है।':denied?'माइक की अनुमति नहीं मिली।':'माइक चालू नहीं हो सका। फिर कोशिश करें।');
-  }
+function clearRecordingTimers(){clearInterval(recordingTimer);clearTimeout(recordingLimitTimer);recordingTimer=recordingLimitTimer=null;}
+function revokeAudio(url){if(url?.startsWith('blob:'))URL.revokeObjectURL(url);}
+async function startRecording(){
+  if(state.voiceState==='recording')return stopRecording();if(['starting','stopping'].includes(state.voiceState)||state.isSpeaking)return;
+  stopSpeaking();state.voiceState='starting';state.transcript='';state.recordingSeconds=0;state.recognitionError='';render();
+  try{await speak('बोलिए।',{lang:currentPreferences().speechLanguage||'hi-IN',rate:currentPreferences().speechRate||0.88});await beginCapture({onTranscript:text=>{state.transcript=text;render();},onRecognitionError:error=>{state.recognitionError=error;render();}});state.voiceState='recording';render();recordingTimer=setInterval(()=>{state.recordingSeconds++;render();},1000);recordingLimitTimer=setTimeout(()=>stopRecording(),60000);}
+  catch(error){await releaseCapture();state.voiceState='idle';render();const denied=error.name==='NotAllowedError'||error.name==='PermissionDeniedError';showToast(error.message==='MIC_UNAVAILABLE'?'इस ब्राउज़र में माइक उपलब्ध नहीं है।':denied?'माइक की अनुमति नहीं मिली।':'माइक चालू नहीं हो सका। फिर कोशिश करें।');}
 }
-
-async function stopRecording() {
-  if (state.voiceState !== 'recording') return;
-  clearRecordingTimers();
-  state.voiceState='stopping'; render();
-  const result = await endCapture();
-  revokeAudio(state.currentAudio);
-  state.currentAudio = result.blob ? URL.createObjectURL(result.blob) : null;
-  state.transcript = result.text || state.transcript || '';
-  if (!result.blob) state.recognitionError ||= 'empty-recording';
-  state.voiceState='review';
-  render();
-  if (state.transcript) await readAloud(`आपने कहा: ${state.transcript}। क्या मैं भेज दूँ?`);
-  else await readAloud(result.blob ? 'आपकी आवाज़ सुरक्षित है। क्या मैं सिर्फ़ आवाज़ भेज दूँ?' : 'रिकॉर्डिंग सुरक्षित नहीं हो सकी। कृपया फिर बोलें।');
+async function stopRecording(){
+  if(state.voiceState!=='recording')return;clearRecordingTimers();state.voiceState='stopping';render();
+  const result=await endCapture();revokeAudio(state.currentAudio);state.currentAudio=result.blob?URL.createObjectURL(result.blob):null;state.transcript=result.text||state.transcript||'';if(!result.blob)state.recognitionError||='empty-recording';state.voiceState='review';render();
+  await readAloud(state.transcript?`आपने कहा: ${state.transcript}। क्या मैं भेज दूँ?`:result.blob?'आपकी आवाज़ सुरक्षित है। क्या मैं सिर्फ़ आवाज़ भेज दूँ?':'रिकॉर्डिंग सुरक्षित नहीं हो सकी।');
 }
-
-function confirmSend() {
-  const original = state.currentAudio;
-  if (!original) {
-    toast('आवाज़ सुरक्षित नहीं है। कृपया फिर से रिकॉर्ड करें।');
-    return;
-  }
-  const voiceOnly = !state.transcript.trim();
-  const msg = {
-    id:'reply-'+Date.now(), contactId:state.activeContactId, direction:'outgoing',
-    original:'', adapted:voiceOnly?'':state.transcript, approximate:!voiceOnly,
-    voice:true, audioUrl:original, durationSeconds:state.recordingSeconds || null, time:new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}), status:'sent'
-  };
-  state.messages.push(msg);
-  state.voiceState='idle'; state.transcript=''; state.currentAudio=null; state.recordingSeconds=0;
-  state.recognitionError='';
-  render();
-  readAloud(voiceOnly?'आपकी आवाज़ भेज दी।':'भेज दिया।');
-  toast('Reply added to the conversation');
+async function confirmSend(){
+  const blob=state.currentAudio&&await fetch(state.currentAudio).then(response=>response.blob()).catch(()=>null);if(!blob){showToast('आवाज़ सुरक्षित नहीं है। कृपया फिर से रिकॉर्ड करें।');return;}
+  try{const media=await api.upload(blob,'voice');await api.sendMessage({conversationId:state.activeConversationId,senderId:state.profile.id,originalText:'',attachment:media,transcription:state.transcript.trim()?{text:state.transcript.trim(),approximate:true}:null});revokeAudio(state.currentAudio);state.currentAudio=null;state.voiceState='idle';state.transcript='';state.recordingSeconds=0;state.recognitionError='';await loadWorkspace();await readAloud('भेज दिया।');showToast('Voice message sent');}
+  catch(error){showToast(`आवाज़ भेजी नहीं जा सकी: ${error.message}`);}
 }
-
-function simulateReply() {
-  revokeAudio(state.currentAudio);
-  state.mode='mother';
-  const latest = [...state.messages].reverse().find(m=>m.direction==='incoming');
-  if (latest) { state.activeContactId=latest.contactId; state.selectedMessageId=latest.id; }
-  state.transcript='कल आना, हम इंतज़ार करेंगे।';
-  state.currentAudio=URL.createObjectURL(makeDemoAudio());
-  state.voiceState='review';
-  render();
-  readAloud('आपने कहा: कल आना, हम इंतज़ार करेंगे। क्या मैं भेज दूँ?');
+async function sendText(text){
+  const conversation=state.conversations.find(item=>item.id===state.activeConversationId)||await api.ensureConversation(state.profile.id,state.activeContactId);state.activeConversationId=conversation.id;
+  await api.sendMessage({conversationId:conversation.id,senderId:state.profile.id,originalText:text});await loadWorkspace();
 }
+async function setExperience(mode){state.mode=mode;try{state.profile=await api.updateProfile(state.profile.id,{preferences:{experience:mode}});render();}catch(error){showToast(error.message);}}
+async function uploadProfilePhoto(file){if(!file)return;try{const media=await api.upload(file,'photo');state.profile=await api.updateProfile(state.profile.id,{avatarMediaId:media.id});await loadWorkspace();state.settingsOpen=true;render();showToast('Profile photo saved');}catch(error){showToast(`Photo could not be saved: ${error.message}`);}}
 
-async function resetDemo() {
-  stopSpeaking();
-  clearRecordingTimers();
-  await cancelCapture();
-  state.messages.forEach(message=>revokeAudio(message.audioUrl));
-  revokeAudio(state.currentAudio);
-  state.mode='family'; state.activeContactId='amit'; state.selectedMessageId='m1';
-  state.messages=initialMessages.map(m=>({...m})); state.voiceState='idle'; state.isSpeaking=false; state.speechToken++; state.transcript=''; state.currentAudio=null; state.recordingSeconds=0; state.recognitionError='';
-  render(); toast('Demo reset');
-}
-
-root.addEventListener('click', async event => {
-  const button=event.target.closest('[data-action]'); if(!button) return;
-  const action=button.dataset.action;
-  if(action==='switch-mode') {
-    state.mode=button.dataset.mode;
-    if(state.mode==='mother') {
-      const unread=state.messages.find(m=>m.direction==='incoming'&&m.unread);
-      if(unread) { state.selectedMessageId=unread.id; state.activeContactId=unread.contactId; unread.unread=false; }
-    }
-    render();
-    if(state.mode==='mother') {
-      const message=getMessage(state.selectedMessageId);
-      if(message?.direction==='incoming') await readAloud(`${contactById(message.contactId).spokenName} का संदेश आया है। ${message.adapted || message.original}`);
-    }
-  }
-  if(action==='select-contact') { state.activeContactId=button.dataset.id; render(); }
-  if(action==='demo-incoming') {
-    const demos=[
-      ['amit','Mummy kal evening tak pahunch jaunga, genuinely tension mat lo ❤️','मम्मी, कल शाम तक पहुँच जाऊँगा। सच में, चिंता मत करो।'],
-      ['priya','Mummy medicine ka parcel book kar diya hai. Tracking link aa jayega.','मम्मी, दवा का पार्सल भेज दिया है। उसकी जानकारी फ़ोन पर आ जाएगी।'],
-      ['sunil','Aaj office mein meeting hai, raat 8 baje call karunga.','आज दफ़्तर में बैठक है। रात 8 बजे फ़ोन करूँगा।'],
-    ];
-    const d=demos[Math.floor(Math.random()*demos.length)];
-    await addIncoming(d[0],d[1],d[2]);
-  }
-  if(action==='demo-reply') simulateReply();
-  if(action==='reset-demo') resetDemo();
-  if(action==='read-message') {
-    const message=getMessage(state.selectedMessageId);
-    if(message) await readAloud(`${contactById(message.contactId).spokenName} का संदेश। ${message.adapted||message.original}`);
-  }
-  if(action==='toggle-record') startRecording();
-  if(action==='confirm-send') confirmSend();
-  if(action==='cancel-recording') {
-    clearRecordingTimers();
-    await cancelCapture();
-    revokeAudio(state.currentAudio);
-    state.currentAudio=null; state.transcript=''; state.recordingSeconds=0; state.recognitionError=''; state.voiceState='idle'; render();
-    return;
-  }
-  if(action==='discard-reply') { revokeAudio(state.currentAudio); state.voiceState='idle'; state.transcript=''; state.currentAudio=null; state.recognitionError=''; render(); readAloud('ठीक है। फिर से बोलिए।'); }
-  if(action==='play-audio') {
-    const message=getMessage(button.dataset.id);
-    if(message?.audioUrl) {
-      stopSpeaking();
-      new Audio(message.audioUrl).play().catch(()=>toast('रिकॉर्ड की गई आवाज़ नहीं चल सकी।'));
-    }
-  }
-  if(action==='simulate-voice') simulateReply();
+root.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-action]');if(!button)return;const action=button.dataset.action;
+  try{
+    if(action==='switch-mode')await setExperience(button.dataset.mode);
+    else if(action==='select-contact')await selectContact(button.dataset.id);
+    else if(action==='open-settings'){state.settingsOpen=true;render();}
+    else if(action==='close-settings'&&(event.target===button||button.matches('.icon-btn'))){state.settingsOpen=false;render();}
+    else if(action==='retry')await loadWorkspace();
+    else if(action==='toggle-record')await startRecording();
+    else if(action==='cancel-recording'){clearRecordingTimers();await cancelCapture();revokeAudio(state.currentAudio);state.currentAudio=null;state.transcript='';state.recordingSeconds=0;state.recognitionError='';state.voiceState='idle';render();}
+    else if(action==='confirm-send')await confirmSend();
+    else if(action==='discard-reply'){revokeAudio(state.currentAudio);state.voiceState='idle';state.transcript='';state.currentAudio=null;state.recognitionError='';render();}
+    else if(action==='read-message'||action==='replay-message'){const message=state.messages.find(item=>item.id===button.dataset.id)||state.messages.filter(item=>item.conversationId===state.activeConversationId&&item.recipientId===state.profile.id).at(-1);if(message)await readAloud(await textForMessage(message));}
+    else if(action==='open-original'){const message=state.messages.find(item=>item.id===button.dataset.id);if(message)showToast(message.originalText||'This message has no text transcript.');}
+  }catch(error){console.error(error);showToast(error.message||'Something went wrong.');}
 });
-
-root.addEventListener('submit', async event => {
-  if(event.target.id!=='family-composer') return;
-  event.preventDefault();
-  const input=document.getElementById('family-text');
-  const text=input.value.trim(); if(!text) return;
-  input.value='';
-  const active=state.activeContactId;
-  // Family messages are incoming from the mother's point of view.
-  await addIncoming(active,text);
+root.addEventListener('input',event=>{if(event.target.id==='conversation-search'){state.searchQuery=event.target.value;const start=event.target.selectionStart;render();const replacement=document.getElementById('conversation-search');replacement?.focus();replacement?.setSelectionRange(start,start);}});
+root.addEventListener('change',async event=>{
+  try{
+    if(event.target.id==='profile-picker'){sessionStorage.setItem('parivaar-profile',event.target.value);stopSpeaking();state.profile=state.profiles.find(item=>item.id===event.target.value);state.activeContactId=null;state.activeConversationId=null;state.pollSnapshot='';await loadWorkspace();if(activeContact())await selectContact(activeContact().id);}
+    if(event.target.id==='profile-photo')await uploadProfilePhoto(event.target.files?.[0]);
+  }catch(error){showToast(error.message);}
 });
-
-const support=speechSupport();
-window.addEventListener('beforeunload',()=>{stopSpeaking(); clearRecordingTimers(); releaseCapture();});
-render();
-console.info('Parivaar Awaaz capabilities:',support);
+root.addEventListener('submit',async event=>{
+  event.preventDefault();const form=event.target;
+  try{
+    if(form.id==='family-composer'){const input=form.querySelector('textarea');const value=input.value.trim();if(!value)return;await sendText(value);}
+    else if(form.id==='profile-settings-form'){
+      const data=new FormData(form);const preferences={preferredLanguage:data.get('preferredLanguage'),preferredScript:data.get('preferredScript'),speechLanguage:data.get('speechLanguage'),speechRate:Number(data.get('speechRate')),simplifyIncoming:data.get('simplifyIncoming')==='on',experience:data.get('experience')};
+      state.profile=await api.updateProfile(state.profile.id,{displayName:data.get('displayName'),preferences});await loadWorkspace();state.settingsOpen=true;render();showToast('Preferences saved');
+    }else if(form.matches('[data-contact-form]')){const data=new FormData(form);await api.updateContact(form.dataset.contactForm,state.profile.id,{displayName:data.get('displayName')});await loadWorkspace();state.settingsOpen=true;render();showToast('Contact name saved');}
+    else if(form.id==='add-contact-form'){const data=new FormData(form);await api.createContact(state.profile.id,{profileId:data.get('profileId')});await loadWorkspace();state.settingsOpen=true;render();showToast('Contact added');}
+    else if(form.id==='create-profile-form'){const data=new FormData(form);const profile=await api.createProfile({displayName:data.get('displayName')});await api.createContact(state.profile.id,{profileId:profile.id});state.profiles=await api.profiles();await loadWorkspace();state.settingsOpen=true;render();showToast('Profile created and added as a contact');}
+  }catch(error){showToast(error.message||'Could not save changes.');}
+});
+root.addEventListener('click',event=>{if(event.target.matches('.settings-backdrop')){state.settingsOpen=false;render();}});
+window.addEventListener('beforeunload',()=>{stopSpeaking();clearRecordingTimers();releaseCapture();revokeAudio(state.currentAudio);clearInterval(pollTimer);});
+console.info('Parivaar Awaaz capabilities:',speechSupport());
+bootstrap();

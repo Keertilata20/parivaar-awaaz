@@ -18,3 +18,30 @@ export async function adaptMessage(original, fallback = '') {
   if (fallback) return { text:fallback, source:'preset', approximate:false };
   return { text:'', source:'original', approximate:true };
 }
+
+const devanagariMap={
+  'अ':'a','आ':'aa','इ':'i','ई':'ee','उ':'u','ऊ':'oo','ऋ':'ri','ए':'e','ऐ':'ai','ओ':'o','औ':'au',
+  'क':'k','ख':'kh','ग':'g','घ':'gh','ङ':'ng','च':'ch','छ':'chh','ज':'j','झ':'jh','ञ':'ny',
+  'ट':'t','ठ':'th','ड':'d','ढ':'dh','ण':'n','त':'t','थ':'th','द':'d','ध':'dh','न':'n',
+  'प':'p','फ':'ph','ब':'b','भ':'bh','म':'m','य':'y','र':'r','ल':'l','व':'v','श':'sh','ष':'sh','स':'s','ह':'h',
+  'ा':'aa','ि':'i','ी':'ee','ु':'u','ू':'oo','ृ':'ri','े':'e','ै':'ai','ो':'o','ौ':'au',
+  'ं':'n','ँ':'n','ः':'h','़':'','्':'','़':'','ॐ':'om',
+};
+export function transliterateDevanagari(text=''){
+  const chars=Array.from(String(text));let output='';
+  const consonants=new Set(Array.from('कखगघङचछजझञटठडढणतथदधनपफबभमयरलवशषसह'));
+  const matras=new Set(Array.from('ािीुूृेैोौ'));
+  for(let i=0;i<chars.length;i++){
+    const char=chars[i];
+    if(consonants.has(char)){
+      output+=devanagariMap[char];
+      const next=chars[i+1];
+      if(matras.has(next)){output+=devanagariMap[next];i++;}
+      else if(next==='्'){i++;}
+      else output+='a';
+      continue;
+    }
+    output+=devanagariMap[char]??char;
+  }
+  return output;
+}

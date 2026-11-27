@@ -1,76 +1,48 @@
 # Parivaar Awaaz (परिवार आवाज़)
 
-**Communication without barriers.**
-
-Parivaar Awaaz is one adaptive messenger with a familiar standard conversation view and a photo-led voice-first view. Each uses the same conversations. A recipient can receive adapted Hindi text, listen to it, and reply with original voice plus an explicitly approximate transcript.
-
-## Current prototype milestone
-
-- One shared conversation model powers both preview experiences.
-- The standard conversation view can send Hinglish messages into the voice-first experience.
-- The voice-first view presents a sender photo, adapted message, read-aloud control, and a large recording control.
-- Replies preserve the original recording and can attach approximate recognized text.
-- Demo controls simulate an incoming message and a voice reply for judging without microphone permissions.
-- Optional LLM rewriting runs server-side. Prepared demo messages work without API credentials.
+**Communication without barriers.** One adaptive messenger with two presentations: a familiar Standard conversation view and a speech-centred Voice-first view. Both use the same profiles, contacts, conversations and messages.
 
 ## Run locally
 
-Requires Node.js 20 or later.
+Requires Node.js 20 or later. No npm install or LLM key is required.
 
-```bash
+```sh
 node server.js
 ```
 
-Open http://localhost:3000 in Chrome. Microphone access requires localhost or HTTPS.
+Open <http://localhost:3000>. Data is stored in `data/store.json`; uploaded profile photos and voice notes are stored as binary files under `data/media/`. The directory is created on first run and is ignored by Git. Set `DATA_DIR` to choose another persistent location.
 
-## Run with Docker
+## Try messaging between sessions
 
-```bash
+The initial local store has two sample profiles, Aarav and Mira, linked as contacts. Open the app in two separate browser sessions (for example, a normal and private window), choose a different profile in each session, and send a message. The other session receives updates through a 2.5 second workspace poll. Each session remembers its selected profile for that tab. Create more profiles and contacts from **Profile & preferences**. These prototype identities are not protected accounts and are visible to anyone who can reach the server; use only trusted local/demo environments.
+
+Text, profile/contact changes, preferences, message read state and attachments persist across reloads and server restarts. Voice notes upload their recorded bytes before the message is created. A failed send remains in the voice review screen so it can be retried.
+
+## Docker
+
+```sh
 docker compose up --build
 ```
 
-Open http://localhost:3000.
+Docker Compose mounts the `parivaar-data` named volume at `/data`, so app data survives container replacement. Back up that volume to preserve conversations and media. Optional LLM variables can be set in `.env`; see `.env.example`. Without them, a small set of known phrases has offline Hindi adaptations; for other text the original is retained and shown if adaptation is unavailable.
 
-## Optional AI rewriting
+## Experiences and preferences
 
-Copy `.env.example` to `.env`, fill in an OpenAI-compatible provider's key and model, then run `docker compose up --build` again. Keep `.env` private and never commit it. The app falls back to prepared Hindi rewrites when the service is not configured or unavailable.
+Use the Standard / Voice-first selector to change the active profile's saved presentation. Voice-first emphasizes the selected contact, incoming message, Hindi speech replay and recording controls; its expandable conversation list reaches the same Standard conversation data. Preferences control incoming adaptation, script, speech language and rate. Latin-script Hindi uses approximate transliteration. The original text remains stored and can be viewed. Browser speech availability and speech-recognition language support vary by device.
 
-## Project structure
+The browser's `hi-IN` recognition is best-effort and is not dedicated Maithili recognition. Transcription is marked approximate; the original audio remains the primary voice reply, including when no transcript is available.
 
-```text
-public/
-  index.html
-  css/
-    tokens.css             Design tokens
-    app.css                Family and voice-first presentation
-  js/
-    app.js                 Shared application state and event orchestration
-    components/
-      familyView.js        Family-side messenger UI
-      motherView.js        Photo-first voice UI (legacy module name)
-    data/
-      contacts.js          Demo family contacts
-      messages.js          Seed conversations
-    services/
-      speech.js            Speech synthesis, recording and recognition
-      rewrite.js           Message adaptation and offline fallbacks
-server.js                  Static server and optional rewrite endpoint
-Dockerfile
-docker-compose.yml
-```
+## Architecture
 
-## Important language limitation
+- `server.js`: dependency-free Node HTTP server, static files and JSON/media APIs.
+- `server/store.js`: versioned JSON file store, serialized atomic writes, profiles, contacts, conversations, messages and durable media.
+- `public/js/app.js`: application orchestration, profile selection, polling, message submission, adaptation, speech and recording.
+- `public/js/services/api.js`: browser API client.
+- `public/js/services/speech.js`: existing Hindi speech, microphone recording and approximate recognition service.
+- `public/js/services/rewrite.js`: optional server rewrite request and offline phrase fallback/transliteration.
+- `public/js/components/`: Standard conversation, Voice-first and profile/settings views.
+- `archive/parivaar-awaaz-legacy.html`: unserved standalone React prototype retained for reference; the app is served only from `public/`.
 
-The browser's `hi-IN` speech recognition is not dedicated Maithili recognition. Transcribed text is therefore treated as approximate. The original voice recording remains the primary reply and must never be discarded because recognition is uncertain. Hindi speech playback depends on the voices installed in the browser or operating system; the app falls back to the browser's `hi-IN` voice selection and keeps a manual replay control available.
+## Prototype scope and limitations
 
-The browser may block automatic speech until the user interacts with the page. If an incoming message is not spoken automatically, use **संदेश सुनें** to replay it.
-
-## Demo controls
-
-- **Simulate incoming message:** adds a conversation message and opens the voice-first experience.
-- **Simulate voice reply:** opens the reply-review state without requesting microphone access.
-- **Reset demo:** restores the seeded conversation state.
-
-## Current scope
-
-This is a hackathon prototype, not a production messaging service. Conversations are held in browser memory in this milestone. Cross-device accounts, persistent message storage, real-time delivery, push notifications, secure media storage and production privacy controls remain future work.
+The JSON store and polling API provide a simple shared demo backend, not production-grade messaging. Profiles are not authenticated, requests are not authorized per account, the API is not encrypted beyond whatever TLS a deployment provides, and polling is not push delivery. Use localhost or a trusted private deployment; production use needs authentication, access controls, transport security, rate limits, backups and a stronger database/delivery service. Adaptation is optional and not guaranteed for arbitrary languages or messages. Hindi synthesis depends on browser/OS voices and user/browser autoplay policies.
