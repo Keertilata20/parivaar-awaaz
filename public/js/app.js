@@ -6,11 +6,13 @@ import { adaptMessage, transliterateDevanagari } from './services/rewrite.js';
 import { speak, stopSpeaking, beginCapture, endCapture, cancelCapture, releaseCapture, speechSupport } from './services/speech.js';
 
 const root=document.getElementById('app');
-const state={profile:null,profiles:[],contacts:[],conversations:[],messages:[],activeContactId:null,activeConversationId:null,searchQuery:'',settingsOpen:false,loading:true,error:'',voiceState:'idle',isSpeaking:false,speechToken:0,transcript:'',recordingSeconds:0,currentAudio:null,currentBlob:null,pendingUploadId:null,pendingMedia:null,sendingVoice:false,recognitionError:'',toast:'',pollSnapshot:''};
+const state={profile:null,profiles:[],contacts:[],conversations:[],messages:[],activeContactId:null,activeConversationId:null,searchQuery:'',draftByConversation:{},mobileView:window.matchMedia?.('(max-width: 720px)').matches?'list':'chat',settingsOpen:false,loading:true,error:'',voiceState:'idle',isSpeaking:false,speechToken:0,transcript:'',recordingSeconds:0,currentAudio:null,currentBlob:null,pendingUploadId:null,pendingMedia:null,sendingVoice:false,recognitionError:'',toast:'',pollSnapshot:''};
 let toastTimer,recordingTimer,recordingLimitTimer,pollTimer,loadingWorkspace=false;
+let renderedConversationId=null,renderedLastMessageId=null;
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const currentPreferences=()=>state.profile?.preferences||{};
 const activeContact=()=>state.contacts.find(contact=>contact.id===state.activeContactId)||state.contacts[0]||null;
+const draftKey=(profileId,conversationId)=>`${profileId}:${conversationId}`;
 
 function showToast(message){state.toast=message;render();clearTimeout(toastTimer);toastTimer=setTimeout(()=>{state.toast='';render();},2800);}
 function setWorkspace(data,{announceNew=false}={}){
@@ -21,7 +23,7 @@ function setWorkspace(data,{announceNew=false}={}){
   if(!state.activeContactId||!state.contacts.some(contact=>contact.id===state.activeContactId))state.activeContactId=state.contacts[0]?.id||null;
   const selected=activeContact();state.activeConversationId=state.conversations.find(conversation=>conversation.participantIds.includes(state.profile.id)&&conversation.participantIds.includes(selected?.profileId))?.id||null;
   if(state.profile.preferences.experience)state.mode=state.profile.preferences.experience;
-  state.pollSnapshot=snapshot;state.loading=false;state.error='';render();
+  state.pollSnapshot=snapshot;state.loading=false;state.error='';render({preserveCapture:state.voiceState==='recording'});
   const incoming=state.messages.filter(message=>!previous.has(message.id)&&message.recipientId===state.profile.id);
   for(const message of incoming){
     prepareIncoming(message,{announce:announceNew&&state.mode==='voice-first'});
@@ -45,16 +47,32 @@ async function bootstrap(){
     pollTimer=setInterval(()=>loadWorkspace({announceNew:true}),2500);
   }catch(error){state.loading=false;state.error=error.message;render();}
 }
-function render(){
+function render({preserveCapture=false}={}){
   if(!root)return;
+  if(preserveCapture&&state.voiceState==='recording'&&root.firstElementChild)return;
   if(state.loading){root.innerHTML='<main class="app-shell"><div class="loading-state">Opening your conversations…</div></main>';return;}
-  const common={profile:state.profile,profiles:state.profiles,contacts:state.contacts,messages:state.messages,activeContactId:state.activeContactId,activeConversationId:state.activeConversationId,profileId:state.profile?.id,searchQuery:state.searchQuery,voiceState:state.voiceState,isSpeaking:state.isSpeaking,sendingVoice:state.sendingVoice,transcript:state.transcript,recordingSeconds:state.recordingSeconds,currentAudioUrl:state.currentAudio,recognitionError:state.recognitionError};
+  const common={profile:state.profile,profiles:state.profiles,contacts:state.contacts,conversations:state.conversations,messages:state.messages,activeContactId:state.activeContactId,activeConversationId:state.activeConversationId,profileId:state.profile?.id,searchQuery:state.searchQuery,draftText:state.draftByConversation[draftKey(state.profile?.id,state.activeConversationId)]||'',mobileView:state.mobileView,voiceState:state.voiceState,isSpeaking:state.isSpeaking,sendingVoice:state.sendingVoice,transcript:state.transcript,recordingSeconds:state.recordingSeconds,currentAudioUrl:state.currentAudio,recognitionError:state.recognitionError};
   const body=state.mode==='standard'?renderFamily(common):renderMother(common);
   const profileOptions=state.profiles.map(profile=>`<option value="${esc(profile.id)}" ${profile.id===state.profile.id?'selected':''}>${esc(profile.displayName)}</option>`).join('');
-  root.innerHTML=`<div class="app-shell"><header class="topbar"><a class="brand" href="/" aria-label="Parivaar Awaaz home"><span class="brand-mark">✳</span><span><span class="brand-name">Parivaar Awaaz</span><span class="brand-tag">Communication without barriers.</span></span></a><div class="topbar-actions"><label class="profile-picker"><span>Using</span><select id="profile-picker" aria-label="Current profile">${profileOptions}</select></label><nav class="mode-switch" aria-label="Choose experience"><button class="${state.mode==='standard'?'active':''}" data-action="switch-mode" data-mode="standard">Standard</button><button class="${state.mode==='voice-first'?'active':''}" data-action="switch-mode" data-mode="voice-first">Voice-first</button></nav></div></header><main class="stage">${state.error?`<div class="error-state"><strong>Could not load your messages.</strong><span>${esc(state.error)}</span><button class="secondary-btn" data-action="retry">Try again</button></div>`:body}</main><footer class="app-footer">Same people, conversations and messages in either experience. <button data-action="open-settings">Profile & preferences</button></footer></div>${state.settingsOpen?renderSettings(common):''}${state.toast?`<div class="toast" role="status">${esc(state.toast)}</div>`:''}`;
+  const profilePhoto=state.profile.avatarMediaId?`/api/media/${encodeURIComponent(state.profile.avatarMediaId)}`:'/assets/avatar-fallback.svg';
+  const conversationMessages=state.messages.filter(message=>message.conversationId===state.activeConversationId);
+  const newestMessageId=conversationMessages.at(-1)?.id||null;
+  const shouldScroll=state.activeConversationId!==renderedConversationId||newestMessageId!==renderedLastMessageId;
+  root.innerHTML=`<div class="app-shell" data-mode="${state.mode}">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Parivaar Awaaz home"><span class="brand-mark">${brandIcon}</span><span class="brand-copy"><span class="brand-name">Parivaar Awaaz</span><span class="brand-tag">Communication without barriers.</span></span></a>
+      <div class="topbar-tools">
+        <div class="profile-control"><img src="${profilePhoto}" alt=""><label><span>PROFILE</span><select id="profile-picker" aria-label="Switch profile">${profileOptions}</select></label><button class="profile-settings" data-action="open-settings" aria-label="Profile and preferences">${settingsIcon}</button></div>
+        <nav class="mode-switch" aria-label="Choose your experience"><span class="mode-label">EXPERIENCE</span><div class="mode-options"><button class="${state.mode==='standard'?'active':''}" data-action="switch-mode" data-mode="standard">Standard</button><button class="${state.mode==='voice-first'?'active':''}" data-action="switch-mode" data-mode="voice-first">Voice-first</button></div></nav>
+      </div>
+    </header>
+    <main class="stage">${state.error?`<section class="error-state" role="alert"><span class="error-mark">!</span><strong>Couldn’t load your conversations.</strong><span>${esc(state.error)}</span><button class="secondary-btn" data-action="retry">Try again</button></section>`:body}</main>
+    <div class="app-footer"><span>One conversation, two ways to connect.</span><span class="footer-dot"></span><span>${state.mode==='standard'?'Everyday messages':'Listening and speaking'}</span></div>
+  </div>${state.settingsOpen?renderSettings(common):''}${state.toast?`<div class="toast" role="status">${esc(state.toast)}</div>`:''}`;
+  if(shouldScroll){const messageList=root.querySelector('#message-list');if(messageList)messageList.scrollTop=messageList.scrollHeight;renderedConversationId=state.activeConversationId;renderedLastMessageId=newestMessageId;}
 }
 async function selectContact(id,create=true){
-  state.activeContactId=id;const contact=state.contacts.find(item=>item.id===id);if(!contact)return;
+  state.activeContactId=id;state.mobileView='chat';const contact=state.contacts.find(item=>item.id===id);if(!contact)return;
   try{let conversation=state.conversations.find(item=>item.participantIds.includes(state.profile.id)&&item.participantIds.includes(contact.profileId));if(!conversation&&create)conversation=await api.ensureConversation(state.profile.id,id);state.activeConversationId=conversation?.id||null;render();await markConversationRead();}catch(error){showToast(error.message);}
 }
 async function markConversationRead(){
@@ -94,12 +112,17 @@ async function readAloud(text){
   return result;
 }
 function clearRecordingTimers(){clearInterval(recordingTimer);clearTimeout(recordingLimitTimer);recordingTimer=recordingLimitTimer=null;}
+function syncCaptureFeedback(){
+  root.querySelectorAll('[data-recording-clock]').forEach(node=>{node.textContent=state.mode==='standard'?`${state.recordingSeconds}s · up to 60s`:`${state.recordingSeconds} सेकंड`;});
+  root.querySelectorAll('[data-live-transcript]').forEach(node=>{node.textContent=state.transcript||'आप बोलिए…';node.classList.toggle('has-transcript',Boolean(state.transcript));});
+  root.querySelectorAll('[data-capture-note]').forEach(node=>{node.hidden=!state.recognitionError;});
+}
 function revokeAudio(url){if(url?.startsWith('blob:'))URL.revokeObjectURL(url);}
 function newIdempotencyId(){return globalThis.crypto?.randomUUID?.()||`voice-${Date.now()}-${Math.random().toString(36).slice(2)}`;}
 async function startRecording(){
   if(state.voiceState==='recording')return stopRecording();if(['starting','stopping'].includes(state.voiceState)||state.isSpeaking)return;
   stopSpeaking();state.pendingUploadId=newIdempotencyId();state.pendingMedia=null;state.currentBlob=null;state.voiceState='starting';state.transcript='';state.recordingSeconds=0;state.recognitionError='';render();
-  try{await speak('बोलिए।',{lang:currentPreferences().speechLanguage||'hi-IN',rate:currentPreferences().speechRate||0.88});await beginCapture({onTranscript:text=>{state.transcript=text;render();},onRecognitionError:error=>{state.recognitionError=error;render();}});state.voiceState='recording';render();recordingTimer=setInterval(()=>{state.recordingSeconds++;render();},1000);recordingLimitTimer=setTimeout(()=>stopRecording(),60000);}
+  try{await speak('बोलिए।',{lang:currentPreferences().speechLanguage||'hi-IN',rate:currentPreferences().speechRate||0.88});await beginCapture({onTranscript:text=>{state.transcript=text;syncCaptureFeedback();},onRecognitionError:error=>{state.recognitionError=error;syncCaptureFeedback();}});state.voiceState='recording';render();recordingTimer=setInterval(()=>{state.recordingSeconds++;syncCaptureFeedback();},1000);recordingLimitTimer=setTimeout(()=>stopRecording(),60000);}
   catch(error){await releaseCapture();state.voiceState='idle';render();const denied=error.name==='NotAllowedError'||error.name==='PermissionDeniedError';showToast(error.message==='MIC_UNAVAILABLE'?'इस ब्राउज़र में माइक उपलब्ध नहीं है।':denied?'माइक की अनुमति नहीं मिली।':'माइक चालू नहीं हो सका। फिर कोशिश करें।');}
 }
 async function stopRecording(){
@@ -128,7 +151,7 @@ async function discardVoiceReply(){
 }
 async function sendText(text){
   const conversation=state.conversations.find(item=>item.id===state.activeConversationId)||await api.ensureConversation(state.profile.id,state.activeContactId);state.activeConversationId=conversation.id;
-  await api.sendMessage({conversationId:conversation.id,senderId:state.profile.id,originalText:text});await loadWorkspace();
+  await api.sendMessage({conversationId:conversation.id,senderId:state.profile.id,originalText:text});delete state.draftByConversation[draftKey(state.profile.id,conversation.id)];await loadWorkspace();
 }
 async function setExperience(mode){state.mode=mode;try{state.profile=await api.updateProfile(state.profile.id,{preferences:{experience:mode}});render();}catch(error){showToast(error.message);}}
 async function uploadProfilePhoto(file){if(!file)return;try{const media=await api.upload(file,'photo');state.profile=await api.updateProfile(state.profile.id,{avatarMediaId:media.id});await loadWorkspace();state.settingsOpen=true;render();showToast('Profile photo saved');}catch(error){showToast(`Photo could not be saved: ${error.message}`);}}
@@ -138,6 +161,7 @@ root.addEventListener('click',async event=>{
   try{
     if(action==='switch-mode')await setExperience(button.dataset.mode);
     else if(action==='select-contact')await selectContact(button.dataset.id);
+    else if(action==='back-to-conversations'){state.mobileView='list';render();}
     else if(action==='open-settings'){state.settingsOpen=true;render();}
     else if(action==='close-settings'&&(event.target===button||button.matches('.icon-btn'))){state.settingsOpen=false;render();}
     else if(action==='retry')await loadWorkspace();
@@ -149,10 +173,16 @@ root.addEventListener('click',async event=>{
     else if(action==='open-original'){const message=state.messages.find(item=>item.id===button.dataset.id);if(message)showToast(message.originalText||'This message has no text transcript.');}
   }catch(error){console.error(error);showToast(error.message||'Something went wrong.');}
 });
-root.addEventListener('input',event=>{if(event.target.id==='conversation-search'){state.searchQuery=event.target.value;const start=event.target.selectionStart;render();const replacement=document.getElementById('conversation-search');replacement?.focus();replacement?.setSelectionRange(start,start);}});
+root.addEventListener('input',event=>{
+  if(event.target.id==='conversation-search'){state.searchQuery=event.target.value;const start=event.target.selectionStart;render();const replacement=document.getElementById('conversation-search');replacement?.focus();replacement?.setSelectionRange(start,start);}
+  if(event.target.id==='family-text'&&state.activeConversationId)state.draftByConversation[draftKey(state.profile.id,state.activeConversationId)]=event.target.value;
+});
 root.addEventListener('change',async event=>{
   try{
-    if(event.target.id==='profile-picker'){sessionStorage.setItem('parivaar-profile',event.target.value);stopSpeaking();state.profile=state.profiles.find(item=>item.id===event.target.value);state.activeContactId=null;state.activeConversationId=null;state.pollSnapshot='';await loadWorkspace();if(activeContact())await selectContact(activeContact().id);}
+    if(event.target.id==='profile-picker'){
+      if(['starting','recording','stopping','review'].includes(state.voiceState)){event.target.value=state.profile.id;showToast('Send or discard this voice note before switching profiles.');return;}
+      sessionStorage.setItem('parivaar-profile',event.target.value);stopSpeaking();state.profile=state.profiles.find(item=>item.id===event.target.value);state.activeContactId=null;state.activeConversationId=null;state.pollSnapshot='';await loadWorkspace();if(activeContact())await selectContact(activeContact().id);
+    }
     if(event.target.id==='profile-photo')await uploadProfilePhoto(event.target.files?.[0]);
   }catch(error){showToast(error.message);}
 });
@@ -172,3 +202,6 @@ root.addEventListener('click',event=>{if(event.target.matches('.settings-backdro
 window.addEventListener('beforeunload',()=>{stopSpeaking();clearRecordingTimers();releaseCapture();revokeAudio(state.currentAudio);clearInterval(pollTimer);});
 console.info('Parivaar Awaaz capabilities:',speechSupport());
 bootstrap();
+
+const brandIcon='<svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><rect x="1.5" y="1.5" width="45" height="45" rx="15" fill="#E8832A"></rect><path d="M11 16.5c0-3.6 2.9-6.5 6.5-6.5h13c3.6 0 6.5 2.9 6.5 6.5v8c0 3.6-2.9 6.5-6.5 6.5H21l-7 5v-6.8a6.5 6.5 0 0 1-3-5.5v-7.2Z" fill="#FFF4E2"></path><path d="M18 20v4M22 17v10M26 19v6M30 21v2" stroke="#1F9D4D" stroke-width="2.2" stroke-linecap="round"></path></svg>';
+const settingsIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.8 1.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5v.2h-2.6v-.2a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1-1.8-1.8.1-.1A1.7 1.7 0 0 0 8 15a1.7 1.7 0 0 0-1.5-1H6.3v-2.6h.2A1.7 1.7 0 0 0 8 10a1.7 1.7 0 0 0-.3-1.9l-.1-.1 1.8-1.8.1.1a1.7 1.7 0 0 0 1.9.3 1.7 1.7 0 0 0 1-1.5v-.2H15v.2a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1 1.8 1.8-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.5 1h.2v2.6h-.2a1.7 1.7 0 0 0-1.5 1Z"></path></svg>';
