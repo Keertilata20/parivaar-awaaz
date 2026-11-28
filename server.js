@@ -92,9 +92,19 @@ async function routeApi(req,res,url) {
     const bytes=await readBuffer(req,maxMediaBytes);
     if(!bytes.length)throw Object.assign(new Error('Media file is empty'),{status:400});
     const kind=mimeType.startsWith('image/')?'photo':'voice';
+    if(kind==='voice'){
+      const uploadId=String(req.headers['idempotency-key']||'');
+      if(!uploadId)throw Object.assign(new Error('Voice upload requires an idempotency key'),{status:400});
+      const media=await store.stageMedia(uploadId,bytes,mimeType,extension);
+      return sendJson(res,201,{media});
+    }
     const mediaId=`${randomUUID()}${extension}`;
     await store.persistMedia(mediaId,bytes);
     return sendJson(res,201,{media:{id:mediaId,url:`/api/media/${mediaId}`,kind,mimeType,size:bytes.length}});
+  }
+  match=pathname.match(/^\/api\/media\/staged\/([^/]+)$/);
+  if(match&&req.method==='DELETE'){
+    return sendJson(res,200,await store.discardStagedMedia(decodeURIComponent(match[1])));
   }
   match=pathname.match(/^\/api\/media\/([^/]+)$/);
   if(match&&req.method==='GET'){
@@ -102,13 +112,27 @@ async function routeApi(req,res,url) {
     if(!bytes){res.writeHead(404);return res.end('Not found');}
     const ext=path.extname(mediaId).toLowerCase();
     const mimeType={'.webm':'audio/webm','.wav':'audio/wav','.ogg':'audio/ogg','.mp3':'audio/mpeg','.m4a':'audio/mp4','.mp4':'video/mp4','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp'}[ext]||'application/octet-stream';
-    res.writeHead(200,{'Content-Type':mimeType,'Content-Length':bytes.length,'Cache-Control':'public, max-age=31536000, immutable','X-Content-Type-Options':'nosniff'});
+    const range=req.headers.range?.match(/^bytes=(\d*)-(\d*)$/);
+    const commonHeaders={'Content-Type':mimeType,'Accept-Ranges':'bytes','Cache-Control':'public, max-age=31536000, immutable','X-Content-Type-Options':'nosniff'};
+    if(range){
+      let start=range[1]?Number(range[1]):null;
+      let end=range[2]?Number(range[2]):null;
+      if(start===null){const suffixLength=end;start=Math.max(0,bytes.length-suffixLength);end=bytes.length-1;}
+      else if(end===null||end>=bytes.length)end=bytes.length-1;
+      if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||start>=bytes.length||end<start){
+        res.writeHead(416,{...commonHeaders,'Content-Range':`bytes */${bytes.length}`});return res.end();
+      }
+      const chunk=bytes.subarray(start,end+1);
+      res.writeHead(206,{...commonHeaders,'Content-Length':chunk.length,'Content-Range':`bytes ${start}-${end}/${bytes.length}`});
+      return res.end(chunk);
+    }
+    res.writeHead(200,{...commonHeaders,'Content-Length':bytes.length});
     return res.end(bytes);
   }
   return sendJson(res,404,{error:'API endpoint not found'});
 }
 
-http.createServer(async(req,res)=>{
+const server=http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://localhost');
   try {
     if(url.pathname.startsWith('/api/'))return await routeApi(req,res,url);
@@ -124,4 +148,9 @@ http.createServer(async(req,res)=>{
   } catch(error) {
     if(!res.headersSent)sendError(res,error);else res.destroy();
   }
-}).listen(port,'0.0.0.0',()=>console.log(`Parivaar Awaaz running on port ${port}`));
+});
+
+server.listen(port,'0.0.0.0',()=>console.log(`Parivaar Awaaz running on port ${port}`));
+store.cleanupExpiredUploads().catch(error=>console.error('Staged voice cleanup failed:',error));
+const cleanupTimer=setInterval(()=>store.cleanupExpiredUploads().catch(error=>console.error('Staged voice cleanup failed:',error)),60*60*1000);
+cleanupTimer.unref();

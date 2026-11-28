@@ -6,7 +6,7 @@ import { adaptMessage, transliterateDevanagari } from './services/rewrite.js';
 import { speak, stopSpeaking, beginCapture, endCapture, cancelCapture, releaseCapture, speechSupport } from './services/speech.js';
 
 const root=document.getElementById('app');
-const state={profile:null,profiles:[],contacts:[],conversations:[],messages:[],activeContactId:null,activeConversationId:null,searchQuery:'',settingsOpen:false,loading:true,error:'',voiceState:'idle',isSpeaking:false,speechToken:0,transcript:'',recordingSeconds:0,currentAudio:null,recognitionError:'',toast:'',pollSnapshot:''};
+const state={profile:null,profiles:[],contacts:[],conversations:[],messages:[],activeContactId:null,activeConversationId:null,searchQuery:'',settingsOpen:false,loading:true,error:'',voiceState:'idle',isSpeaking:false,speechToken:0,transcript:'',recordingSeconds:0,currentAudio:null,currentBlob:null,pendingUploadId:null,pendingMedia:null,sendingVoice:false,recognitionError:'',toast:'',pollSnapshot:''};
 let toastTimer,recordingTimer,recordingLimitTimer,pollTimer,loadingWorkspace=false;
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const currentPreferences=()=>state.profile?.preferences||{};
@@ -48,7 +48,7 @@ async function bootstrap(){
 function render(){
   if(!root)return;
   if(state.loading){root.innerHTML='<main class="app-shell"><div class="loading-state">Opening your conversations…</div></main>';return;}
-  const common={profile:state.profile,profiles:state.profiles,contacts:state.contacts,messages:state.messages,activeContactId:state.activeContactId,activeConversationId:state.activeConversationId,profileId:state.profile?.id,searchQuery:state.searchQuery,voiceState:state.voiceState,isSpeaking:state.isSpeaking,transcript:state.transcript,recordingSeconds:state.recordingSeconds,currentAudioUrl:state.currentAudio,recognitionError:state.recognitionError};
+  const common={profile:state.profile,profiles:state.profiles,contacts:state.contacts,messages:state.messages,activeContactId:state.activeContactId,activeConversationId:state.activeConversationId,profileId:state.profile?.id,searchQuery:state.searchQuery,voiceState:state.voiceState,isSpeaking:state.isSpeaking,sendingVoice:state.sendingVoice,transcript:state.transcript,recordingSeconds:state.recordingSeconds,currentAudioUrl:state.currentAudio,recognitionError:state.recognitionError};
   const body=state.mode==='standard'?renderFamily(common):renderMother(common);
   const profileOptions=state.profiles.map(profile=>`<option value="${esc(profile.id)}" ${profile.id===state.profile.id?'selected':''}>${esc(profile.displayName)}</option>`).join('');
   root.innerHTML=`<div class="app-shell"><header class="topbar"><a class="brand" href="/" aria-label="Parivaar Awaaz home"><span class="brand-mark">✳</span><span><span class="brand-name">Parivaar Awaaz</span><span class="brand-tag">Communication without barriers.</span></span></a><div class="topbar-actions"><label class="profile-picker"><span>Using</span><select id="profile-picker" aria-label="Current profile">${profileOptions}</select></label><nav class="mode-switch" aria-label="Choose experience"><button class="${state.mode==='standard'?'active':''}" data-action="switch-mode" data-mode="standard">Standard</button><button class="${state.mode==='voice-first'?'active':''}" data-action="switch-mode" data-mode="voice-first">Voice-first</button></nav></div></header><main class="stage">${state.error?`<div class="error-state"><strong>Could not load your messages.</strong><span>${esc(state.error)}</span><button class="secondary-btn" data-action="retry">Try again</button></div>`:body}</main><footer class="app-footer">Same people, conversations and messages in either experience. <button data-action="open-settings">Profile & preferences</button></footer></div>${state.settingsOpen?renderSettings(common):''}${state.toast?`<div class="toast" role="status">${esc(state.toast)}</div>`:''}`;
@@ -95,21 +95,36 @@ async function readAloud(text){
 }
 function clearRecordingTimers(){clearInterval(recordingTimer);clearTimeout(recordingLimitTimer);recordingTimer=recordingLimitTimer=null;}
 function revokeAudio(url){if(url?.startsWith('blob:'))URL.revokeObjectURL(url);}
+function newIdempotencyId(){return globalThis.crypto?.randomUUID?.()||`voice-${Date.now()}-${Math.random().toString(36).slice(2)}`;}
 async function startRecording(){
   if(state.voiceState==='recording')return stopRecording();if(['starting','stopping'].includes(state.voiceState)||state.isSpeaking)return;
-  stopSpeaking();state.voiceState='starting';state.transcript='';state.recordingSeconds=0;state.recognitionError='';render();
+  stopSpeaking();state.pendingUploadId=newIdempotencyId();state.pendingMedia=null;state.currentBlob=null;state.voiceState='starting';state.transcript='';state.recordingSeconds=0;state.recognitionError='';render();
   try{await speak('बोलिए।',{lang:currentPreferences().speechLanguage||'hi-IN',rate:currentPreferences().speechRate||0.88});await beginCapture({onTranscript:text=>{state.transcript=text;render();},onRecognitionError:error=>{state.recognitionError=error;render();}});state.voiceState='recording';render();recordingTimer=setInterval(()=>{state.recordingSeconds++;render();},1000);recordingLimitTimer=setTimeout(()=>stopRecording(),60000);}
   catch(error){await releaseCapture();state.voiceState='idle';render();const denied=error.name==='NotAllowedError'||error.name==='PermissionDeniedError';showToast(error.message==='MIC_UNAVAILABLE'?'इस ब्राउज़र में माइक उपलब्ध नहीं है।':denied?'माइक की अनुमति नहीं मिली।':'माइक चालू नहीं हो सका। फिर कोशिश करें।');}
 }
 async function stopRecording(){
   if(state.voiceState!=='recording')return;clearRecordingTimers();state.voiceState='stopping';render();
-  const result=await endCapture();revokeAudio(state.currentAudio);state.currentAudio=result.blob?URL.createObjectURL(result.blob):null;state.transcript=result.text||state.transcript||'';if(!result.blob)state.recognitionError||='empty-recording';state.voiceState='review';render();
+  const result=await endCapture();revokeAudio(state.currentAudio);state.currentBlob=result.blob;state.currentAudio=result.blob?URL.createObjectURL(result.blob):null;state.transcript=result.text||state.transcript||'';if(!result.blob)state.recognitionError||='empty-recording';state.voiceState='review';render();
   await readAloud(state.transcript?`आपने कहा: ${state.transcript}। क्या मैं भेज दूँ?`:result.blob?'आपकी आवाज़ सुरक्षित है। क्या मैं सिर्फ़ आवाज़ भेज दूँ?':'रिकॉर्डिंग सुरक्षित नहीं हो सकी।');
 }
 async function confirmSend(){
-  const blob=state.currentAudio&&await fetch(state.currentAudio).then(response=>response.blob()).catch(()=>null);if(!blob){showToast('आवाज़ सुरक्षित नहीं है। कृपया फिर से रिकॉर्ड करें।');return;}
-  try{const media=await api.upload(blob,'voice');await api.sendMessage({conversationId:state.activeConversationId,senderId:state.profile.id,originalText:'',attachment:media,transcription:state.transcript.trim()?{text:state.transcript.trim(),approximate:true}:null});revokeAudio(state.currentAudio);state.currentAudio=null;state.voiceState='idle';state.transcript='';state.recordingSeconds=0;state.recognitionError='';await loadWorkspace();await readAloud('भेज दिया।');showToast('Voice message sent');}
-  catch(error){showToast(`आवाज़ भेजी नहीं जा सकी: ${error.message}`);}
+  if(state.sendingVoice)return;
+  const blob=state.currentBlob;if(!blob){showToast('आवाज़ सुरक्षित नहीं है। कृपया फिर से रिकॉर्ड करें।');return;}
+  if(!state.pendingUploadId)state.pendingUploadId=newIdempotencyId();
+  state.sendingVoice=true;render();
+  try{
+    if(!state.pendingMedia)state.pendingMedia=await api.upload(blob,'voice',{uploadId:state.pendingUploadId});
+    const media=state.pendingMedia;
+    const attachment={uploadId:state.pendingUploadId,mediaId:media.id,kind:'voice',mimeType:media.mimeType||blob.type||'audio/webm',size:media.size||blob.size};
+    await api.sendMessage({clientMessageId:state.pendingUploadId,conversationId:state.activeConversationId,senderId:state.profile.id,originalText:'',attachment,transcription:state.transcript.trim()?{text:state.transcript.trim(),approximate:true}:null});
+    revokeAudio(state.currentAudio);state.currentAudio=null;state.currentBlob=null;state.pendingUploadId=null;state.pendingMedia=null;state.voiceState='idle';state.transcript='';state.recordingSeconds=0;state.recognitionError='';await loadWorkspace();await readAloud('भेज दिया।');showToast('Voice message sent');
+  }catch(error){showToast(`आवाज़ भेजी नहीं जा सकी: ${error.message} आप फिर कोशिश कर सकते हैं।`);}
+  finally{state.sendingVoice=false;render();}
+}
+async function discardVoiceReply(){
+  const uploadId=state.pendingUploadId;
+  revokeAudio(state.currentAudio);state.currentAudio=null;state.currentBlob=null;state.pendingMedia=null;state.pendingUploadId=null;state.voiceState='idle';state.transcript='';state.recordingSeconds=0;state.recognitionError='';render();
+  if(uploadId)try{await api.discardStagedMedia(uploadId);}catch(error){console.warn('Could not discard staged audio',error);}
 }
 async function sendText(text){
   const conversation=state.conversations.find(item=>item.id===state.activeConversationId)||await api.ensureConversation(state.profile.id,state.activeContactId);state.activeConversationId=conversation.id;
@@ -127,9 +142,9 @@ root.addEventListener('click',async event=>{
     else if(action==='close-settings'&&(event.target===button||button.matches('.icon-btn'))){state.settingsOpen=false;render();}
     else if(action==='retry')await loadWorkspace();
     else if(action==='toggle-record')await startRecording();
-    else if(action==='cancel-recording'){clearRecordingTimers();await cancelCapture();revokeAudio(state.currentAudio);state.currentAudio=null;state.transcript='';state.recordingSeconds=0;state.recognitionError='';state.voiceState='idle';render();}
+    else if(action==='cancel-recording'){clearRecordingTimers();await cancelCapture();await discardVoiceReply();}
     else if(action==='confirm-send')await confirmSend();
-    else if(action==='discard-reply'){revokeAudio(state.currentAudio);state.voiceState='idle';state.transcript='';state.currentAudio=null;state.recognitionError='';render();}
+    else if(action==='discard-reply')await discardVoiceReply();
     else if(action==='read-message'||action==='replay-message'){const message=state.messages.find(item=>item.id===button.dataset.id)||state.messages.filter(item=>item.conversationId===state.activeConversationId&&item.recipientId===state.profile.id).at(-1);if(message)await readAloud(await textForMessage(message));}
     else if(action==='open-original'){const message=state.messages.find(item=>item.id===button.dataset.id);if(message)showToast(message.originalText||'This message has no text transcript.');}
   }catch(error){console.error(error);showToast(error.message||'Something went wrong.');}

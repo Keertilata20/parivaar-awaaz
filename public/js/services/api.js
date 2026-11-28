@@ -21,12 +21,15 @@ export const api={
   saveAdaptation:async(messageId,profileId,adaptation)=>request(`/api/messages/${encodeURIComponent(messageId)}/adaptation`,{method:'PUT',body:JSON.stringify({profileId,adaptation})}),
   markRead:async(messageId,profileId)=>post(`/api/messages/${encodeURIComponent(messageId)}/read`,{profileId}),
   markDelivered:async(messageId,profileId)=>post(`/api/messages/${encodeURIComponent(messageId)}/delivered`,{profileId}),
-  upload:async(blob,kind)=>{
+  upload:async(blob,kind,{uploadId}={})=>{
     const type=blob.type|| (kind==='photo'?'image/jpeg':'audio/webm');
-    const response=await fetch(`/api/media?kind=${encodeURIComponent(kind)}`,{method:'POST',headers:{'Content-Type':type},body:blob});
+    const headers={'Content-Type':type};
+    if(uploadId)headers['Idempotency-Key']=uploadId;
+    const response=await fetch(`/api/media?kind=${encodeURIComponent(kind)}`,{method:'POST',headers,body:blob});
     const payload=await response.json();
     if(!response.ok)throw new Error(payload.error||`Upload failed (${response.status})`);
     return payload.media;
   },
+  discardStagedMedia:async uploadId=>request(`/api/media/staged/${encodeURIComponent(uploadId)}`,{method:'DELETE'}),
   mediaUrl:id=>`/api/media/${encodeURIComponent(id)}`,
 };

@@ -3,10 +3,11 @@
 // each other's updates.
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash } = require('node:crypto');
 
 const dataDir = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
 const mediaDir = path.join(dataDir, 'media');
+const stagingDir = path.join(dataDir, 'staging');
 const stateFile = path.join(dataDir, 'store.json');
 const DEFAULT_PREFERENCES = {
   preferredLanguage:'hi', preferredScript:'Devanagari', simplifyIncoming:true,
@@ -49,7 +50,7 @@ function seedStore() {
     attachments:[], transcription:null, createdAt:time,
     delivery:{ 'profile-mira':{ status:'delivered', deliveredAt:time, readAt:null } },
   }];
-  return { version:1, profiles, contacts, conversations, messages };
+  return { version:1, profiles, contacts, conversations, messages, uploads:[] };
 }
 
 let state;
@@ -66,6 +67,7 @@ async function init() {
   if (state) return state;
   if (!initPromise) initPromise = (async()=>{
     await fs.mkdir(mediaDir, { recursive:true });
+    await fs.mkdir(stagingDir, { recursive:true });
     try {
       state = JSON.parse(await fs.readFile(stateFile, 'utf8'));
       if (state.version !== 1) throw new Error('STORE_VERSION_UNSUPPORTED');
@@ -74,6 +76,7 @@ async function init() {
       state = seedStore();
       await writeState(state);
     }
+    state.uploads ||= [];
     return state;
   })();
   return initPromise;
@@ -88,7 +91,7 @@ async function readState() {
 function mutate(operation) {
   const result = writeQueue.then(async()=>{
     await init();
-    const value = operation(state);
+    const value = await operation(state);
     await writeState(state);
     return value;
   });
@@ -197,22 +200,50 @@ async function updateContact(contactId, ownerProfileId, patch) {
 }
 
 async function sendMessage(input) {
-  return mutate(data=>{
+  return mutate(async data=>{
     const conversation=conversationById(data,String(input.conversationId||''));
     const sender=String(input.senderId||'');
     if (!conversation || !conversation.participantIds.includes(sender)) throw Object.assign(new Error('Conversation not found'),{status:404});
     const recipientId=conversation.participantIds.find(id=>id!==sender);
     const originalText=String(input.originalText||'').trim().slice(0,10000);
     const attachment=input.attachment;
-    if (!originalText && !attachment?.mediaId) throw Object.assign(new Error('A message must include text or an attachment'),{status:400});
+    if (!originalText && !attachment?.mediaId) throw Object.assign(new Error('A message must include text or an uploaded attachment. A transcript alone cannot replace its original voice recording.'),{status:400});
+    const clientMessageId=String(input.clientMessageId||'');
+    if(clientMessageId){
+      if(!/^[A-Za-z0-9_-]{8,128}$/.test(clientMessageId))throw Object.assign(new Error('Invalid client message identifier'),{status:400});
+      const previous=data.messages.find(message=>message.clientMessageId===clientMessageId);
+      if(previous){
+        const sameAttachment=previous.attachments[0]?.mediaId===String(attachment?.mediaId||'');
+        if(previous.senderId!==sender||previous.conversationId!==conversation.id||previous.originalText!==originalText||!sameAttachment)throw Object.assign(new Error('This send identifier was already used for a different message'),{status:409});
+        return previous;
+      }
+    }
+    const kind=attachment?.kind==='photo'?'photo':'voice';
+    let stagedUpload=null;
+    if(attachment?.mediaId&&kind==='voice'){
+      stagedUpload=data.uploads.find(item=>item.uploadId===String(attachment.uploadId||''));
+      if(!stagedUpload||stagedUpload.mediaId!==String(attachment.mediaId)||stagedUpload.kind!=='voice')throw Object.assign(new Error('Voice upload is missing or expired. Please retry sending.'),{status:400});
+      if(stagedUpload.status==='committed')throw Object.assign(new Error('Voice upload is already attached to another message'),{status:409});
+    }
     const time=now();
     const message={
       id:newId('message'),conversationId:conversation.id,senderId:sender,recipientId,
+      ...(clientMessageId?{clientMessageId}:{}),
       originalText,adaptations:{},
-      attachments:attachment?.mediaId?[{id:newId('attachment'),mediaId:String(attachment.mediaId),kind:attachment.kind==='photo'?'photo':'voice',mimeType:String(attachment.mimeType||'application/octet-stream'),size:Number(attachment.size)||0}]:[],
+      attachments:attachment?.mediaId?[{id:newId('attachment'),mediaId:String(attachment.mediaId),kind,mimeType:String(attachment.mimeType||'application/octet-stream'),size:Number(attachment.size)||0}]:[],
       transcription:input.transcription?{text:String(input.transcription.text||'').slice(0,10000),approximate:true}:null,
       createdAt:time,delivery:{[recipientId]:{status:'sent',deliveredAt:null,readAt:null}},
     };
+    if(stagedUpload){
+      const stagedPath=path.join(stagingDir,stagedUpload.mediaId);
+      const mediaPath=path.join(mediaDir,stagedUpload.mediaId);
+      try{await fs.rename(stagedPath,mediaPath);}
+      catch(error){
+        if(error.code!=='ENOENT')throw error;
+        try{await fs.access(mediaPath);}catch(_){throw Object.assign(new Error('Uploaded voice file is unavailable. Please record again.'),{status:409});}
+      }
+      stagedUpload.status='committed';stagedUpload.messageId=message.id;stagedUpload.committedAt=time;
+    }
     data.messages.push(message);
     conversation.updatedAt=time;
     return message;
@@ -259,10 +290,50 @@ async function persistMedia(id, buffer) {
   await fs.writeFile(path.join(mediaDir,id),buffer,{flag:'wx'});
 }
 
+async function stageMedia(uploadId, buffer, mimeType, extension) {
+  if(!/^[A-Za-z0-9_-]{8,128}$/.test(uploadId))throw Object.assign(new Error('A valid upload identifier is required'),{status:400});
+  const digest=createHash('sha256').update(buffer).digest('hex');
+  return mutate(async data=>{
+    let existing=data.uploads.find(item=>item.uploadId===uploadId);
+    if(existing){
+      if(existing.sha256!==digest||existing.mimeType!==mimeType)throw Object.assign(new Error('Upload identifier was reused with different audio'),{status:409});
+      return {id:existing.mediaId,url:`/api/media/${existing.mediaId}`,kind:existing.kind,mimeType:existing.mimeType,size:existing.size,status:existing.status};
+    }
+    const mediaId=`${randomUUID()}${extension}`;
+    const stagedPath=path.join(stagingDir,mediaId);
+    await fs.writeFile(stagedPath,buffer,{flag:'wx'});
+    const entry={uploadId,mediaId,kind:'voice',mimeType,size:buffer.length,sha256:digest,status:'pending',createdAt:now()};
+    data.uploads.push(entry);
+    try{await writeState(data);}
+    catch(error){data.uploads=data.uploads.filter(item=>item!==entry);await fs.rm(stagedPath,{force:true});throw error;}
+    return {id:mediaId,url:`/api/media/${mediaId}`,kind:entry.kind,mimeType,size:entry.size,status:entry.status};
+  });
+}
+
+async function discardStagedMedia(uploadId) {
+  return mutate(async data=>{
+    const entry=data.uploads.find(item=>item.uploadId===uploadId);
+    if(!entry||entry.status==='committed')return {discarded:false};
+    await fs.rm(path.join(stagingDir,entry.mediaId),{force:true});
+    data.uploads=data.uploads.filter(item=>item!==entry);
+    return {discarded:true};
+  });
+}
+
+async function cleanupExpiredUploads(maxAgeMs=24*60*60*1000) {
+  return mutate(async data=>{
+    const cutoff=Date.now()-maxAgeMs;
+    const expired=data.uploads.filter(item=>item.status==='pending'&&Date.parse(item.createdAt)<cutoff);
+    for(const item of expired)await fs.rm(path.join(stagingDir,item.mediaId),{force:true});
+    if(expired.length)data.uploads=data.uploads.filter(item=>!expired.includes(item));
+    return expired.length;
+  });
+}
+
 async function readMedia(id) {
   await init();
   if (!/^[a-f0-9-]+\.(?:webm|wav|ogg|mp3|m4a|mp4|png|jpe?g|webp)$/i.test(id)) return null;
   try { return await fs.readFile(path.join(mediaDir,id)); } catch(error) { if(error.code==='ENOENT')return null; throw error; }
 }
 
-module.exports={workspace,listProfiles,ensureConversation,createProfile,updateProfile,createContact,updateContact,sendMessage,saveAdaptation,markRead,markDelivered,persistMedia,readMedia,mediaDir,newId};
+module.exports={workspace,listProfiles,ensureConversation,createProfile,updateProfile,createContact,updateContact,sendMessage,saveAdaptation,markRead,markDelivered,persistMedia,stageMedia,discardStagedMedia,cleanupExpiredUploads,readMedia,mediaDir,newId};

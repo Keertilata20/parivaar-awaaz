@@ -12,11 +12,17 @@ node server.js
 
 Open <http://localhost:3000>. Data is stored in `data/store.json`; uploaded profile photos and voice notes are stored as binary files under `data/media/`. The directory is created on first run and is ignored by Git. Set `DATA_DIR` to choose another persistent location.
 
+Run the dependency-free voice pipeline integration test with:
+
+```sh
+node --test test/voice-message-pipeline.test.cjs
+```
+
 ## Try messaging between sessions
 
 The initial local store has two sample profiles, Aarav and Mira, linked as contacts. Open the app in two separate browser sessions (for example, a normal and private window), choose a different profile in each session, and send a message. The other session receives updates through a 2.5 second workspace poll. Each session remembers its selected profile for that tab. Create more profiles and contacts from **Profile & preferences**. These prototype identities are not protected accounts and are visible to anyone who can reach the server; use only trusted local/demo environments.
 
-Text, profile/contact changes, preferences, message read state and attachments persist across reloads and server restarts. Voice notes upload their recorded bytes before the message is created. A failed send remains in the voice review screen so it can be retried.
+Text, profile/contact changes, preferences, message read state and attachments persist across reloads and server restarts. Voice recordings upload to a temporary staging area and are moved into durable media storage when the message is committed. Stable upload/message identifiers make retries idempotent; discarding a failed draft removes staged bytes, and abandoned staged uploads expire after 24 hours.
 
 ## Docker
 
@@ -39,6 +45,7 @@ The browser's `hi-IN` recognition is best-effort and is not dedicated Maithili r
 - `public/js/app.js`: application orchestration, profile selection, polling, message submission, adaptation, speech and recording.
 - `public/js/services/api.js`: browser API client.
 - `public/js/services/speech.js`: existing Hindi speech, microphone recording and approximate recognition service.
+- `test/voice-message-pipeline.test.cjs`: API integration test for voice-only/transcribed sends, retries, receiving-profile retrieval, discard cleanup and persistence across restart.
 - `public/js/services/rewrite.js`: optional server rewrite request and offline phrase fallback/transliteration.
 - `public/js/components/`: Standard conversation, Voice-first and profile/settings views.
 - `archive/parivaar-awaaz-legacy.html`: unserved standalone React prototype retained for reference; the app is served only from `public/`.
