@@ -1,0 +1,18 @@
+import { useEffect, useRef, useState } from 'react';
+import { beginCapture, endCapture, cancelCapture } from '../services/speech.js';
+
+export function useVoiceCapture(){
+  const [recording,setRecording]=useState(false),[seconds,setSeconds]=useState(0),[transcript,setTranscript]=useState(''),[preview,setPreview]=useState(''),[blob,setBlob]=useState<Blob|null>(null),[error,setError]=useState(''),[levels,setLevels]=useState<number[]>(Array(17).fill(7));
+  const timer=useRef<number|undefined>(undefined),previewRef=useRef(''),audioContext=useRef<AudioContext|null>(null),frameId=useRef<number|undefined>(undefined);
+  useEffect(()=>{if(previewRef.current&&previewRef.current!==preview)URL.revokeObjectURL(previewRef.current);previewRef.current=preview;},[preview]);
+  useEffect(()=>()=>{window.clearInterval(timer.current);if(previewRef.current)URL.revokeObjectURL(previewRef.current);if(frameId.current)cancelAnimationFrame(frameId.current);void audioContext.current?.close();void cancelCapture();},[]);
+  function meter(stream:MediaStream){try{const Context=window.AudioContext;if(!Context)return;const context=audioContext.current||new Context();audioContext.current=context;void context.resume().catch(()=>{});const analyser=context.createAnalyser();analyser.fftSize=256;context.createMediaStreamSource(stream).connect(analyser);const values=new Uint8Array(analyser.frequencyBinCount);let lastUpdate=0;const sample=(now:number)=>{if(!audioContext.current)return;analyser.getByteFrequencyData(values);if(now-lastUpdate>75){const next=Array.from({length:17},(_,index)=>{const bin=Math.floor(index/17*values.length);return Math.max(4,Math.min(36,4+values[bin]/255*34));});setLevels(next);lastUpdate=now;}frameId.current=requestAnimationFrame(sample);};frameId.current=requestAnimationFrame(sample);}catch(_){/* Metering is optional; recording still works. */}}
+  async function start(){
+    setError('');setTranscript('');setSeconds(0);setBlob(null);setPreview('');
+    try{if(window.AudioContext){audioContext.current=new window.AudioContext();void audioContext.current.resume().catch(()=>{});}const stream=await beginCapture({onTranscript:value=>setTranscript(value),onRecognitionError:()=>setError('आपकी आवाज़ सुरक्षित रहेगी; लिखावट उपलब्ध नहीं है।')});meter(stream);setRecording(true);timer.current=window.setInterval(()=>setSeconds(value=>value+1),1000);}
+    catch(e){await cancelCapture();await audioContext.current?.close().catch(()=>{});audioContext.current=null;const error=e as Error;setError(error.message==='MIC_REQUIRES_HTTPS'?'माइक के लिए सुरक्षित HTTPS पता खोलें।':error.name==='NotAllowedError'?'ब्राउज़र सेटिंग में माइक की अनुमति दें।':error.name==='NotFoundError'?'इस उपकरण में माइक नहीं मिला।':'माइक चालू नहीं हो सका। फिर कोशिश करें।');}
+  }
+  async function stop(){window.clearInterval(timer.current);if(frameId.current)cancelAnimationFrame(frameId.current);frameId.current=undefined;await audioContext.current?.close();audioContext.current=null;setLevels(Array(17).fill(7));setRecording(false);const result=await endCapture();if(!result.blob){setError('रिकॉर्डिंग सुरक्षित नहीं हुई। फिर कोशिश करें।');return;}setBlob(result.blob);setTranscript(result.text||'');setPreview(URL.createObjectURL(result.blob));}
+  async function discard(){window.clearInterval(timer.current);if(frameId.current)cancelAnimationFrame(frameId.current);frameId.current=undefined;await audioContext.current?.close();audioContext.current=null;if(recording)await cancelCapture();setRecording(false);setBlob(null);setTranscript('');setPreview('');setSeconds(0);setLevels(Array(17).fill(7));}
+  return {recording,seconds,transcript,setTranscript,preview,blob,error,levels,start,stop,discard};
+}

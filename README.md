@@ -1,55 +1,66 @@
-# Parivaar Awaaz (परिवार आवाज़)
+# Parivaar Awaaz · परिवार आवाज़
 
-**Communication without barriers.** One adaptive messenger with two presentations: a familiar Standard conversation view and a speech-centred Voice-first view. Both use the same profiles, contacts, conversations and messages.
+**Communication without barriers.** A mobile-first family messenger where the original recording is the message. Transcription and browser speech are optional helpers; neither is needed to send or receive a voice note.
 
-## Run locally
+## Start locally
 
-Requires Node.js 20 or later. No npm install or LLM key is required.
+Requires Node.js 20.19 or later.
+
+For frontend development, install dependencies once, then use two terminals:
 
 ```sh
+npm install
 node server.js
 ```
 
-Open <http://localhost:3000>. Data is stored in `data/store.json`; uploaded profile photos and voice notes are stored as binary files under `data/media/`. The directory is created on first run and is ignored by Git. Set `DATA_DIR` to choose another persistent location.
-
-Run the dependency-free voice pipeline integration test with:
-
 ```sh
-node --test test/voice-message-pipeline.test.cjs
+npm run dev
 ```
 
-## Try messaging between sessions
+Open <http://localhost:5173>. Vite forwards `/api` requests to the Node service at port 3000.
 
-The initial local store has two sample profiles, Aarav and Mira, linked as contacts. Open the app in two separate browser sessions (for example, a normal and private window), choose a different profile in each session, and send a message. The other session receives updates through a 2.5 second workspace poll. Each session remembers its selected profile for that tab. Create more profiles and contacts from **Profile & preferences**. These prototype identities are not protected accounts and are visible to anyone who can reach the server; use only trusted local/demo environments.
-
-Text, profile/contact changes, preferences, message read state and attachments persist across reloads and server restarts. Voice recordings upload to a temporary staging area and are moved into durable media storage when the message is committed. Stable upload/message identifiers make retries idempotent; discarding a failed draft removes staged bytes, and abandoned staged uploads expire after 24 hours.
-
-## Docker
+For the production application served by Node:
 
 ```sh
-docker compose up --build
+npm run build
+npm start
 ```
 
-Docker Compose mounts the `parivaar-data` named volume at `/data`, so app data survives container replacement. Back up that volume to preserve conversations and media. Optional LLM variables can be set in `.env`; see `.env.example`. Without them, a small set of known phrases has offline Hindi adaptations; for other text the original is retained and shown if adaptation is unavailable.
+Then open <http://localhost:3000>. The production bundle is in `dist/`. The prior vanilla application is retained in `archive/vanilla-frontend/` and can be restored from Git history as well.
 
-## Experiences and preferences
+## Create and connect profiles
 
-Use the Standard / Voice-first selector to change the active profile's saved presentation. Voice-first emphasizes the selected contact, incoming message, Hindi speech replay and recording controls; its expandable conversation list reaches the same Standard conversation data. Preferences control incoming adaptation, script, speech language and rate. Latin-script Hindi uses approximate transliteration. The original text remains stored and can be viewed. Browser speech availability and speech-recognition language support vary by device.
+A new data store starts with no sample people. Create your profile, then share the family code shown in the conversation list. Another person can enter that code under **अपने परिवार से जुड़ें**. Their browser remembers the profile selected there after refresh. A profile code is a prototype pairing convenience, not a password or verified identity.
 
-The browser's `hi-IN` recognition is best-effort and is not dedicated Maithili recognition. Transcription is marked approximate; the original audio remains the primary voice reply, including when no transcript is available.
+Existing data files are preserved. The older Aarav and Mira sample set is available only when initializing an empty data directory with `ENABLE_DEMO_PROFILES=true`. For example, in PowerShell:
+
+```powershell
+$env:ENABLE_DEMO_PROFILES = 'true'
+node server.js
+```
+
+The server stores data in `data/store.json` and media in `data/media/` by default. Set `DATA_DIR` to use another location. Docker Compose stores data in its named volume and leaves demo profiles disabled unless explicitly enabled.
+
+## Tests
+
+```sh
+npm test
+```
+
+The tests cover profile creation and pairing, first-run empty state, conversations, text delivery, voice-only and transcribed voice uploads, retry handling, received media, staged-upload cleanup, and persistence after restart.
 
 ## Architecture
 
-- `server.js`: dependency-free Node HTTP server, static files and JSON/media APIs.
-- `server/store.js`: versioned JSON file store, serialized atomic writes, profiles, contacts, conversations, messages and durable media.
-- `public/js/app.js`: application orchestration, profile selection, polling, message submission, adaptation, speech and recording.
-- `public/js/services/api.js`: browser API client.
-- `public/js/services/speech.js`: existing Hindi speech, microphone recording and approximate recognition service.
-- `test/voice-message-pipeline.test.cjs`: API integration test for voice-only/transcribed sends, retries, receiving-profile retrieval, discard cleanup and persistence across restart.
-- `public/js/services/rewrite.js`: optional server rewrite request and offline phrase fallback/transliteration.
-- `public/js/components/`: Standard conversation, Voice-first and profile/settings views.
-- `archive/parivaar-awaaz-legacy.html`: unserved standalone React prototype retained for reference; the app is served only from `public/`.
+- `frontend/src/product/`: React screens and reusable onboarding, conversation, settings, and recording components.
+- `frontend/src/services/`: TypeScript speech and rewrite adapters, preserving the existing browser speech, capture, and offline adaptation behavior.
+- `frontend/src/styles.css`: shared editorial identity and phone-first responsive layout.
+- `server.js`: unchanged Node HTTP/API contracts plus production static-file serving from `dist/` (falls back to the archived-era `public/` client before a build).
+- `server/store.js`: persistent profiles, contacts, conversations, messages, and media references.
+- `public/js/` and `public/css/`: prior vanilla client source, retained as a recoverable fallback; active source is separately held under `archive/vanilla-frontend/`.
+- `test/`: API integration tests for voice delivery and fresh profile pairing.
 
-## Prototype scope and limitations
+## Prototype limits
 
-The JSON store and polling API provide a simple shared demo backend, not production-grade messaging. Profiles are not authenticated, requests are not authorized per account, the API is not encrypted beyond whatever TLS a deployment provides, and polling is not push delivery. Use localhost or a trusted private deployment; production use needs authentication, access controls, transport security, rate limits, backups and a stronger database/delivery service. Adaptation is optional and not guaranteed for arbitrary languages or messages. Hindi synthesis depends on browser/OS voices and user/browser autoplay policies.
+The service has no authentication or private account authorization. Anyone who can reach the server can view profiles and use profile codes to pair. Do not expose it publicly with personal data. Production use needs authenticated accounts, access controls, TLS, abuse limits, backups, and durable multi-user storage. Delivery uses polling. Hindi speech and speech recognition depend on installed browser/OS capabilities and permissions; Maithili recognition is not claimed. Android playback and microphone behavior still require a real-device test on the target HTTPS deployment.
+
+No LLM key is required. An optional rewrite endpoint may be configured, but the original text/audio remain usable without it.

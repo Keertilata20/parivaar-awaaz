@@ -5,7 +5,8 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const store = require('./server/store');
 
-const root = path.join(__dirname, 'public');
+const builtRoot = path.join(__dirname, 'dist');
+const root = fs.existsSync(builtRoot) ? builtRoot : path.join(__dirname, 'public');
 const port = Number(process.env.PORT || 3000);
 const { LLM_API_KEY:key, LLM_BASE_URL:base='https://api.openai.com/v1', LLM_MODEL:model } = process.env;
 const maxMediaBytes = Number(process.env.MAX_MEDIA_BYTES || 12 * 1024 * 1024);

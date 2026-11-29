@@ -33,6 +33,7 @@ const newId = prefix => `${prefix}_${randomUUID()}`;
 
 function seedStore() {
   const time = now();
+  if (process.env.ENABLE_DEMO_PROFILES !== 'true') return { version:1, profiles:[], contacts:[], conversations:[], messages:[], uploads:[] };
   const profiles = [
     { id:'profile-aarav', displayName:'Aarav', avatarMediaId:null, preferences:{ ...DEFAULT_PREFERENCES, experience:'standard' }, createdAt:time, updatedAt:time },
     { id:'profile-mira', displayName:'Mira', avatarMediaId:null, preferences:{ ...DEFAULT_PREFERENCES, experience:'voice-first' }, createdAt:time, updatedAt:time },

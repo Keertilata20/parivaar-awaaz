@@ -10,5 +10,6 @@ services:
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
       LLM_MODEL: ${LLM_MODEL:-}
+      ENABLE_DEMO_PROFILES: ${ENABLE_DEMO_PROFILES:-false}
 volumes:
   parivaar-data:

@@ -23,7 +23,7 @@ async function getFreePort() {
 async function startServer(port, dataDir) {
   const child = spawn(process.execPath, [serverPath], {
     cwd:projectRoot,
-    env:{ ...process.env, PORT:String(port), DATA_DIR:dataDir, LLM_API_KEY:'', LLM_MODEL:'' },
+    env:{ ...process.env, PORT:String(port), DATA_DIR:dataDir, LLM_API_KEY:'', LLM_MODEL:'', ENABLE_DEMO_PROFILES:'true' },
     stdio:['ignore','ignore','pipe'],
   });
   let stderr='';

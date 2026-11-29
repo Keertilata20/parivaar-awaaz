@@ -1,0 +1,32 @@
+const assert=require('node:assert/strict');
+const {spawn}=require('node:child_process');
+const {once}=require('node:events');
+const fs=require('node:fs/promises');
+const net=require('node:net');
+const os=require('node:os');
+const path=require('node:path');
+const {test}=require('node:test');
+const root=path.resolve(__dirname,'..');
+const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function freePort(){const server=net.createServer();server.listen(0,'127.0.0.1');await once(server,'listening');const port=server.address().port;await new Promise(resolve=>server.close(resolve));return port;}
+test('new profiles start empty, persist, pair and open a shared conversation',{timeout:20000},async t=>{
+  const dataDir=await fs.mkdtemp(path.join(os.tmpdir(),'parivaar-onboarding-'));
+  const port=await freePort();
+  const server=spawn(process.execPath,[path.join(root,'server.js')],{cwd:root,env:{...process.env,PORT:String(port),DATA_DIR:dataDir,ENABLE_DEMO_PROFILES:'false',LLM_API_KEY:'',LLM_MODEL:''},stdio:['ignore','ignore','pipe']});
+  let stderr='';server.stderr.setEncoding('utf8');server.stderr.on('data',chunk=>stderr+=chunk);
+  const base=`http://127.0.0.1:${port}`;
+  t.after(async()=>{if(server.exitCode===null){server.kill();await Promise.race([once(server,'exit'),pause(1500)]);}await fs.rm(dataDir,{recursive:true,force:true});});
+  let ready=false;for(let attempt=0;attempt<100&&!ready;attempt++){try{ready=(await fetch(`${base}/api/health`)).ok;}catch{}if(!ready)await pause(100);}assert.ok(ready,`server should start: ${stderr}`);
+  const app=await fetch(base).then(result=>result.text());assert.match(app,/अपनों की आवाज़|Parivaar Awaaz/,'the server serves the built React application');assert.match(app,/assets\/index-/,'the HTML points to its production JavaScript bundle');
+  let response=await fetch(`${base}/api/profiles`);assert.deepEqual((await response.json()).profiles,[],'normal first run contains no demo identities');
+  const create=async displayName=>(await fetch(`${base}/api/profiles`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({displayName})}));
+  const mira=await create('Mira');assert.equal(mira.status,201);const miraProfile=(await mira.json()).profile;
+  const aarav=await create('Aarav');assert.equal(aarav.status,201);const aaravProfile=(await aarav.json()).profile;
+  response=await fetch(`${base}/api/profiles/${miraProfile.id}/contacts`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profileId:aaravProfile.id})});assert.equal(response.status,201);
+  const conversation=await fetch(`${base}/api/conversations`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profileId:miraProfile.id,contactId:(await response.json()).contact.id})});assert.equal(conversation.status,200);
+  const workspace=await fetch(`${base}/api/workspace?profileId=${miraProfile.id}`).then(result=>result.json());
+  assert.equal(workspace.contacts[0].profileId,aaravProfile.id);assert.equal(workspace.conversations[0].id,(await conversation.json()).conversation.id);
+  const sent=await fetch(`${base}/api/messages`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({conversationId:workspace.conversations[0].id,senderId:miraProfile.id,originalText:'नमस्ते'})});assert.equal(sent.status,201);
+  const received=await fetch(`${base}/api/workspace?profileId=${aaravProfile.id}`).then(result=>result.json());assert.ok(received.messages.some(message=>message.originalText==='नमस्ते'));
+  assert.equal((await fetch(`${base}/api/profiles`)).status,200,'profiles remain available after refresh-like requests');
+});
