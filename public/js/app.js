@@ -8,7 +8,7 @@ import { speak, stopSpeaking, beginCapture, endCapture, cancelCapture, releaseCa
 const root=document.getElementById('app');
 const state={profile:null,profiles:[],contacts:[],conversations:[],messages:[],activeContactId:null,activeConversationId:null,searchQuery:'',draftByConversation:{},mobileView:window.matchMedia?.('(max-width: 720px)').matches?'list':'chat',settingsOpen:false,loading:true,error:'',voiceState:'idle',isSpeaking:false,speechToken:0,transcript:'',recordingSeconds:0,currentAudio:null,currentBlob:null,pendingUploadId:null,pendingMedia:null,sendingVoice:false,recognitionError:'',toast:'',pollSnapshot:''};
 let toastTimer,recordingTimer,recordingLimitTimer,pollTimer,loadingWorkspace=false;
-let renderedConversationId=null,renderedLastMessageId=null;
+let renderedConversationId=null,renderedLastMessageId=null,renderedMode=null;
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const currentPreferences=()=>state.profile?.preferences||{};
 const activeContact=()=>state.contacts.find(contact=>contact.id===state.activeContactId)||state.contacts[0]||null;
@@ -55,13 +55,14 @@ function render({preserveCapture=false}={}){
   const body=state.mode==='standard'?renderFamily(common):renderMother(common);
   const profileOptions=state.profiles.map(profile=>`<option value="${esc(profile.id)}" ${profile.id===state.profile.id?'selected':''}>${esc(profile.displayName)}</option>`).join('');
   const profilePhoto=state.profile.avatarMediaId?`<img class="topbar-avatar" src="/api/media/${encodeURIComponent(state.profile.avatarMediaId)}" alt="">`:`<span class="topbar-avatar avatar-monogram" style="--person-hue:${Array.from(String(state.profile.displayName||'?')).reduce((sum,char)=>sum+char.charCodeAt(0),0)%360}" aria-hidden="true">${esc(Array.from(String(state.profile.displayName||'?').trim())[0]||'?')}</span>`;
-  const previousMessageList=root.querySelector('#message-list');
-  const previousScrollTop=previousMessageList?.scrollTop||0;
-  const previousWasVisible=Boolean(previousMessageList?.clientHeight);
-  const wasNearBottom=previousMessageList?previousMessageList.scrollHeight-previousMessageList.scrollTop-previousMessageList.clientHeight<64:true;
+  const previousScrollArea=root.querySelector('#message-list, .voice-reading-area');
+  const previousScrollTop=previousScrollArea?.scrollTop||0;
+  const previousWasVisible=Boolean(previousScrollArea?.clientHeight);
+  const wasNearBottom=previousScrollArea?previousScrollArea.scrollHeight-previousScrollArea.scrollTop-previousScrollArea.clientHeight<64:true;
   const conversationMessages=state.messages.filter(message=>message.conversationId===state.activeConversationId);
   const newestMessageId=conversationMessages.at(-1)?.id||null;
   const conversationChanged=state.activeConversationId!==renderedConversationId;
+  const modeChanged=state.mode!==renderedMode;
   const newestMessageChanged=newestMessageId!==renderedLastMessageId;
   root.innerHTML=`<div class="app-shell" data-mode="${state.mode}">
     <header class="topbar">
@@ -74,12 +75,13 @@ function render({preserveCapture=false}={}){
     <main class="stage">${state.error?`<section class="error-state" role="alert"><span class="error-mark">!</span><strong>Couldn’t load your conversations.</strong><span>${esc(state.error)}</span><button class="secondary-btn" data-action="retry">Try again</button></section>`:body}</main>
     <div class="app-footer"><span>One conversation, two ways to connect.</span><span class="footer-dot"></span><span>${state.mode==='standard'?'Everyday messages':'Listening and speaking'}</span></div>
   </div>${state.settingsOpen?renderSettings(common):''}${state.toast?`<div class="toast" role="status">${esc(state.toast)}</div>`:''}`;
-  const messageList=root.querySelector('#message-list');
-  if(messageList){
-    if(!previousWasVisible||conversationChanged||(newestMessageChanged&&wasNearBottom))messageList.scrollTop=messageList.scrollHeight;
-    else messageList.scrollTop=previousScrollTop;
+  const scrollArea=state.mode==='standard'?root.querySelector('#message-list'):root.querySelector('.voice-reading-area');
+  if(scrollArea){
+    if(!previousWasVisible||conversationChanged||modeChanged)scrollArea.scrollTop=state.mode==='standard'?scrollArea.scrollHeight:0;
+    else if(newestMessageChanged&&wasNearBottom)scrollArea.scrollTop=scrollArea.scrollHeight;
+    else scrollArea.scrollTop=previousScrollTop;
   }
-  renderedConversationId=state.activeConversationId;renderedLastMessageId=newestMessageId;
+  renderedConversationId=state.activeConversationId;renderedLastMessageId=newestMessageId;renderedMode=state.mode;
 }
 async function selectContact(id,create=true){
   state.activeContactId=id;state.mobileView='chat';const contact=state.contacts.find(item=>item.id===id);if(!contact)return;

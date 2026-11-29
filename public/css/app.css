@@ -817,3 +817,22 @@ body { background: #eee3d1; font-family: 'DM Sans', sans-serif; }
   .messenger-layout, .voice-first-layout { height: 100%; }
   .messages { height: 0; }
 }
+
+/* Keep the Voice-first reading pane as a real scrollport between fixed actions. */
+.voice-main { display: flex; flex-direction: column; }
+.voice-contact-head, .voice-mobile-people, .voice-reply-area { flex: 0 0 auto; }
+.voice-reading-area {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  align-content: initial;
+  justify-items: initial;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+.voice-message-focus { flex: 0 0 auto; margin: auto; }
+.voice-empty { flex: 0 0 auto; }
