@@ -55,9 +55,14 @@ function render({preserveCapture=false}={}){
   const body=state.mode==='standard'?renderFamily(common):renderMother(common);
   const profileOptions=state.profiles.map(profile=>`<option value="${esc(profile.id)}" ${profile.id===state.profile.id?'selected':''}>${esc(profile.displayName)}</option>`).join('');
   const profilePhoto=state.profile.avatarMediaId?`<img class="topbar-avatar" src="/api/media/${encodeURIComponent(state.profile.avatarMediaId)}" alt="">`:`<span class="topbar-avatar avatar-monogram" style="--person-hue:${Array.from(String(state.profile.displayName||'?')).reduce((sum,char)=>sum+char.charCodeAt(0),0)%360}" aria-hidden="true">${esc(Array.from(String(state.profile.displayName||'?').trim())[0]||'?')}</span>`;
+  const previousMessageList=root.querySelector('#message-list');
+  const previousScrollTop=previousMessageList?.scrollTop||0;
+  const previousWasVisible=Boolean(previousMessageList?.clientHeight);
+  const wasNearBottom=previousMessageList?previousMessageList.scrollHeight-previousMessageList.scrollTop-previousMessageList.clientHeight<64:true;
   const conversationMessages=state.messages.filter(message=>message.conversationId===state.activeConversationId);
   const newestMessageId=conversationMessages.at(-1)?.id||null;
-  const shouldScroll=state.activeConversationId!==renderedConversationId||newestMessageId!==renderedLastMessageId;
+  const conversationChanged=state.activeConversationId!==renderedConversationId;
+  const newestMessageChanged=newestMessageId!==renderedLastMessageId;
   root.innerHTML=`<div class="app-shell" data-mode="${state.mode}">
     <header class="topbar">
       <a class="brand" href="/" aria-label="Parivaar Awaaz home"><span class="brand-mark">${brandIcon}</span><span class="brand-copy"><span class="brand-name">Parivaar Awaaz</span><span class="brand-tag">Communication without barriers.</span></span></a>
@@ -69,7 +74,12 @@ function render({preserveCapture=false}={}){
     <main class="stage">${state.error?`<section class="error-state" role="alert"><span class="error-mark">!</span><strong>Couldn’t load your conversations.</strong><span>${esc(state.error)}</span><button class="secondary-btn" data-action="retry">Try again</button></section>`:body}</main>
     <div class="app-footer"><span>One conversation, two ways to connect.</span><span class="footer-dot"></span><span>${state.mode==='standard'?'Everyday messages':'Listening and speaking'}</span></div>
   </div>${state.settingsOpen?renderSettings(common):''}${state.toast?`<div class="toast" role="status">${esc(state.toast)}</div>`:''}`;
-  if(shouldScroll){const messageList=root.querySelector('#message-list');if(messageList)messageList.scrollTop=messageList.scrollHeight;renderedConversationId=state.activeConversationId;renderedLastMessageId=newestMessageId;}
+  const messageList=root.querySelector('#message-list');
+  if(messageList){
+    if(!previousWasVisible||conversationChanged||(newestMessageChanged&&wasNearBottom))messageList.scrollTop=messageList.scrollHeight;
+    else messageList.scrollTop=previousScrollTop;
+  }
+  renderedConversationId=state.activeConversationId;renderedLastMessageId=newestMessageId;
 }
 async function selectContact(id,create=true){
   state.activeContactId=id;state.mobileView='chat';const contact=state.contacts.find(item=>item.id===id);if(!contact)return;

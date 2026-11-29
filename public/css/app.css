@@ -790,3 +790,30 @@ body { background: #eee3d1; font-family: 'DM Sans', sans-serif; }
   .voice-reply-copy .reply-help { font-size: 9px; }
   .reply-arrow { font-size: 19px; }
 }
+
+/* Give the message area a bounded viewport so its own scrollport stays usable. */
+.messenger-layout, .voice-first-layout {
+  height: min(820px, calc(100svh - 116px));
+}
+.conversation, .voice-main { height: 100%; min-height: 0; }
+.messages {
+  height: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+.voice-reading-area {
+  min-height: 0;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+
+@media (max-width: 720px) {
+  .messenger-layout, .voice-first-layout { height: 100%; }
+  .messages { height: 0; }
+}
