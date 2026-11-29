@@ -173,6 +173,7 @@ function clearCapture() {
 }
 
 export async function beginCapture({ onTranscript = () => {}, onRecognitionError = () => {} } = {}) {
+  if (typeof window !== 'undefined' && window.isSecureContext === false) throw new Error('MIC_REQUIRES_HTTPS');
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) throw new Error('MIC_UNAVAILABLE');
   if (activeRecorder || activeStream) throw new Error('CAPTURE_ALREADY_ACTIVE');
 
@@ -181,7 +182,24 @@ export async function beginCapture({ onTranscript = () => {}, onRecognitionError
   transcriptText = '';
 
   try {
-    activeRecorder = new MediaRecorder(activeStream);
+    const recorderTypes = [
+      'audio/webm;codecs=opus',
+      'audio/webm',
+      'audio/mp4',
+      'audio/ogg;codecs=opus',
+      'audio/ogg',
+    ];
+    const Recorder = window.MediaRecorder;
+    const recorderOptions = recorderTypes.find(type => {
+      try { return Recorder.isTypeSupported?.(type) || false; }
+      catch (_) { return false; }
+    });
+    if (typeof Recorder.isTypeSupported === 'function' && !recorderOptions) throw new Error('AUDIO_FORMAT_UNAVAILABLE');
+    activeRecorder = recorderOptions
+      ? new Recorder(activeStream, { mimeType:recorderOptions })
+      : new Recorder(activeStream);
+    const recorderMime = (activeRecorder.mimeType || '').split(';')[0].toLowerCase();
+    if (recorderMime && !['audio/webm', 'audio/mp4', 'audio/ogg', 'audio/wav', 'audio/mpeg'].includes(recorderMime)) throw new Error('AUDIO_FORMAT_UNAVAILABLE');
     activeRecorder.ondataavailable = event => { if (event.data?.size) chunks.push(event.data); };
     activeRecorder.start(250);
   } catch (error) {

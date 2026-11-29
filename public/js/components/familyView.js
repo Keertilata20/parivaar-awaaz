@@ -44,7 +44,7 @@ export function renderFamily({profile,contacts,conversations,messages,activeCont
     const image=message.attachments?.find(item=>item.kind==='photo');
     const adaptation=message.adaptations?.[profileId];
     const transcript=message.transcription?.text;
-    const content=voice?`<div class="message-audio"><div class="audio-message-head"><span class="audio-wave" aria-hidden="true">${voiceWave()}</span><span><strong>Voice note</strong><small>Original recording</small></span></div><audio controls preload="metadata" src="${api.mediaUrl(voice.mediaId)}"></audio>${transcript?`<p class="voice-transcript">${esc(transcript)} <small>Approximate transcript</small></p>`:''}</div>`
+    const content=voice?`<div class="message-audio"><div class="audio-message-head"><span class="audio-wave" aria-hidden="true">${voiceWave()}</span><span><strong>Voice note</strong><small>Original recording</small></span></div><audio controls playsinline preload="metadata" src="${api.mediaUrl(voice.mediaId)}"></audio><p class="audio-playback-status" role="status" hidden></p><button class="audio-retry" type="button" data-action="retry-audio" hidden>Try playback again</button>${transcript?`<p class="voice-transcript">${esc(transcript)} <small>Approximate transcript</small></p>`:''}</div>`
       :image?`<img class="message-image" src="${api.mediaUrl(image.mediaId)}" alt="Shared photo">`
       :`<div class="bubble-text">${esc(presentedText(message,profile))}</div>${!mine&&adaptation?.text?`<details class="original-message"><summary>See original message</summary><p>${esc(message.originalText)}</p></details>`:''}`;
     const delivery=message.delivery?.[message.recipientId]?.status||'sent';

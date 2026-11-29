@@ -631,6 +631,11 @@ body { background: #eee3d1; font-family: 'DM Sans', sans-serif; }
 .voice-send:hover { background: var(--forest-2); }
 .voice-empty h2 { color: #fff8ed; }
 .voice-empty p { color: #c2d0c0; }
+.audio-playback-status { margin: 7px 0 3px; color: #853a2b; font-size: 10px; line-height: 1.4; }
+.audio-retry { min-height: 32px; padding: 0 10px; border: 1px solid #d7a274; border-radius: 6px 12px 12px 6px; background: #fff4e2; color: #4b3b2b; font-size: 10px; font-weight: 650; }
+.voice-first-layout .audio-playback-status { color: #ffd7b0; }
+.voice-first-layout .audio-retry { border-color: #f3b66f; background: #fff0d9; color: #29392d; }
+.audio-retry[hidden], .audio-playback-status[hidden] { display: none; }
 
 /* Shared identity treatment: a typographic portrait instead of a stock illustration. */
 .avatar-monogram { overflow: hidden; line-height: 1; }

@@ -119,8 +119,8 @@ async function readAloud(text){
   const result=await speak(text,{lang:currentPreferences().speechLanguage||'hi-IN',rate:Number(currentPreferences().speechRate)||0.88});
   if(token===state.speechToken){state.isSpeaking=false;render();}
   console.info('Parivaar Awaaz speech result',{status:result.status,voice:result.voice||null,reason:result.reason||null});
-  if(result.status==='no-voice')showToast('इस उपकरण में हिंदी आवाज़ नहीं मिली; सुनाई देने वाली आवाज़ अलग हो सकती है।');
-  else if(result.status==='failed')showToast('आवाज़ चल नहीं सकी। मूल संदेश पढ़ने या फिर कोशिश करने के लिए उपलब्ध है।');
+  if(result.status==='no-voice')showToast('इस उपकरण में हिंदी आवाज़ उपलब्ध नहीं है। Android में Text-to-speech सेटिंग से हिंदी आवाज़ जोड़कर फिर कोशिश करें।');
+  else if(result.status==='failed')showToast('हिंदी आवाज़ नहीं चल सकी। Text-to-speech में हिंदी आवाज़ चालू करके फिर कोशिश करें; मूल संदेश भी उपलब्ध है।');
   return result;
 }
 function clearRecordingTimers(){clearInterval(recordingTimer);clearTimeout(recordingLimitTimer);recordingTimer=recordingLimitTimer=null;}
@@ -134,8 +134,8 @@ function newIdempotencyId(){return globalThis.crypto?.randomUUID?.()||`voice-${D
 async function startRecording(){
   if(state.voiceState==='recording')return stopRecording();if(['starting','stopping'].includes(state.voiceState)||state.isSpeaking)return;
   stopSpeaking();state.pendingUploadId=newIdempotencyId();state.pendingMedia=null;state.currentBlob=null;state.voiceState='starting';state.transcript='';state.recordingSeconds=0;state.recognitionError='';render();
-  try{await speak('बोलिए।',{lang:currentPreferences().speechLanguage||'hi-IN',rate:currentPreferences().speechRate||0.88});await beginCapture({onTranscript:text=>{state.transcript=text;syncCaptureFeedback();},onRecognitionError:error=>{state.recognitionError=error;syncCaptureFeedback();}});state.voiceState='recording';render();recordingTimer=setInterval(()=>{state.recordingSeconds++;syncCaptureFeedback();},1000);recordingLimitTimer=setTimeout(()=>stopRecording(),60000);}
-  catch(error){await releaseCapture();state.voiceState='idle';render();const denied=error.name==='NotAllowedError'||error.name==='PermissionDeniedError';showToast(error.message==='MIC_UNAVAILABLE'?'इस ब्राउज़र में माइक उपलब्ध नहीं है।':denied?'माइक की अनुमति नहीं मिली।':'माइक चालू नहीं हो सका। फिर कोशिश करें।');}
+  try{await beginCapture({onTranscript:text=>{state.transcript=text;syncCaptureFeedback();},onRecognitionError:error=>{state.recognitionError=error;syncCaptureFeedback();}});state.voiceState='recording';render();recordingTimer=setInterval(()=>{state.recordingSeconds++;syncCaptureFeedback();},1000);recordingLimitTimer=setTimeout(()=>stopRecording(),60000);}
+  catch(error){await releaseCapture();state.voiceState='idle';render();const denied=error.name==='NotAllowedError'||error.name==='PermissionDeniedError';const message=error.message==='MIC_REQUIRES_HTTPS'?'माइक चलाने के लिए यह वेबसाइट सुरक्षित HTTPS पते से खोलें।':error.message==='MIC_UNAVAILABLE'?'इस ब्राउज़र में माइक रिकॉर्डिंग उपलब्ध नहीं है।':error.message==='AUDIO_FORMAT_UNAVAILABLE'?'इस ब्राउज़र की रिकॉर्डिंग को भेजने योग्य ऑडियो में नहीं बदला जा सका। Chrome में फिर कोशिश करें।':denied?'माइक की अनुमति नहीं मिली। ब्राउज़र की साइट सेटिंग में माइक की अनुमति दें।':error.name==='NotFoundError'?'इस उपकरण में माइक नहीं मिला।':error.name==='NotReadableError'?'माइक अभी किसी दूसरी ऐप में उपयोग हो रहा है। उसे बंद करके फिर कोशिश करें।':'माइक चालू नहीं हो सका। अनुमति जाँचकर फिर कोशिश करें।';showToast(message);}
 }
 async function stopRecording(){
   if(state.voiceState!=='recording')return;clearRecordingTimers();state.voiceState='stopping';render();
@@ -177,6 +177,15 @@ root.addEventListener('click',async event=>{
     else if(action==='open-settings'){state.settingsOpen=true;render();}
     else if(action==='close-settings'&&(event.target===button||button.matches('.icon-btn'))){state.settingsOpen=false;render();}
     else if(action==='retry')await loadWorkspace();
+    else if(action==='retry-audio'){
+      const panel=button.closest('.message-audio, .received-audio-block');
+      const audio=panel?.querySelector('audio');
+      const status=panel?.querySelector('.audio-playback-status');
+      if(!audio) return;
+      button.hidden=true;if(status)status.hidden=true;
+      audio.load();
+      try{await audio.play();}catch(error){if(status){status.textContent=error.name==='NotAllowedError'?'सुनने के लिए ऑडियो पर चलाएँ दबाएँ।':'रिकॉर्डिंग नहीं चल सकी। इंटरनेट जाँचकर फिर कोशिश करें।';status.hidden=false;}button.hidden=false;}
+    }
     else if(action==='toggle-record')await startRecording();
     else if(action==='cancel-recording'){clearRecordingTimers();await cancelCapture();await discardVoiceReply();}
     else if(action==='confirm-send')await confirmSend();
@@ -189,6 +198,26 @@ for(const audioEvent of ['play','pause','ended'])root.addEventListener(audioEven
   if(!(event.target instanceof HTMLAudioElement))return;
   const player=event.target.closest('.message-audio, .voice-message-focus');
   player?.classList.toggle('audio-playing',audioEvent==='play');
+},true);
+root.addEventListener('error',event=>{
+  const audio=event.target;
+  if(!(audio instanceof HTMLAudioElement)||!audio.closest('.message-audio, .received-audio-block'))return;
+  const panel=audio.closest('.message-audio, .received-audio-block');
+  const status=panel.querySelector('.audio-playback-status');
+  const retry=panel.querySelector('[data-action="retry-audio"]');
+  const codes={1:'सुनना बीच में रुक गया। फिर कोशिश करें।',2:'रिकॉर्डिंग नहीं मिल सकी। इंटरनेट जाँचकर फिर कोशिश करें।',3:'इस ब्राउज़र में रिकॉर्डिंग खुल नहीं सकी। Chrome में फिर कोशिश करें।',4:'यह रिकॉर्डिंग फ़ॉर्मैट इस ब्राउज़र में नहीं चलता। Chrome में फिर कोशिश करें।'};
+  if(status){status.textContent=codes[audio.error?.code]||'रिकॉर्डिंग नहीं चल सकी। फिर कोशिश करें या दूसरे उपकरण पर खोलें।';status.hidden=false;}
+  if(retry)retry.hidden=false;
+  console.error('Parivaar Awaaz audio playback error',{code:audio.error?.code||0,message:audio.error?.message||'unknown',networkState:audio.networkState,readyState:audio.readyState,source:audio.currentSrc});
+},true);
+for(const audioEvent of ['loadedmetadata','canplay'])root.addEventListener(audioEvent,event=>{
+  const audio=event.target;
+  if(!(audio instanceof HTMLAudioElement))return;
+  const panel=audio.closest('.message-audio, .received-audio-block');
+  const status=panel?.querySelector('.audio-playback-status');
+  const retry=panel?.querySelector('[data-action="retry-audio"]');
+  if(status){status.hidden=true;status.textContent='';}
+  if(retry)retry.hidden=true;
 },true);
 root.addEventListener('input',event=>{
   if(event.target.id==='conversation-search'){state.searchQuery=event.target.value;const start=event.target.selectionStart;render();const replacement=document.getElementById('conversation-search');replacement?.focus();replacement?.setSelectionRange(start,start);}
