@@ -2,7 +2,7 @@ import { api } from '../services/api.js';
 import { transliterateDevanagari } from '../services/rewrite.js';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
-const avatar=profile=>profile?.avatarMediaId?api.mediaUrl(profile.avatarMediaId):'/assets/avatar-fallback.svg';
+const avatar=(profile,name,className='avatar')=>profile?.avatarMediaId?`<img class="${className}" src="${api.mediaUrl(profile.avatarMediaId)}" alt="">`:`<span class="${className} avatar-monogram" style="--person-hue:${Array.from(String(name||'?')).reduce((sum,char)=>sum+char.charCodeAt(0),0)%360}" aria-hidden="true">${esc(Array.from(String(name||'?').trim())[0]||'?')}</span>`;
 const time=value=>new Intl.DateTimeFormat('en-IN',{hour:'2-digit',minute:'2-digit'}).format(new Date(value));
 const initials=name=>Array.from(String(name||'?').trim()).slice(0,1).join('').toUpperCase();
 
@@ -32,7 +32,7 @@ export function renderFamily({profile,contacts,conversations,messages,activeCont
   }).filter(item=>`${item.contact.displayName} ${item.contact.profile?.displayName||''} ${item.preview}`.toLowerCase().includes((searchQuery||'').toLowerCase()));
 
   const contactRows=visibleContacts.map(({contact,latest,unread,preview})=>`<button class="thread ${contact.id===activeContactId?'selected':''}" data-action="select-contact" data-id="${esc(contact.id)}" aria-current="${contact.id===activeContactId?'page':'false'}">
-    <span class="thread-avatar-wrap"><img class="avatar" src="${avatar(contact.profile)}" alt=""></span>
+    <span class="thread-avatar-wrap">${avatar(contact.profile,contact.displayName)}</span>
     <span class="thread-copy"><span class="thread-top"><span class="thread-name">${esc(contact.displayName)}</span><span class="thread-time">${latest?time(latest.createdAt):''}</span></span><span class="thread-preview">${esc(preview)}</span></span>
     ${unread?`<span class="unread-count" aria-label="${unread} unread messages">${unread>9?'9+':unread}</span>`:''}
   </button>`).join('');
@@ -44,12 +44,12 @@ export function renderFamily({profile,contacts,conversations,messages,activeCont
     const image=message.attachments?.find(item=>item.kind==='photo');
     const adaptation=message.adaptations?.[profileId];
     const transcript=message.transcription?.text;
-    const content=voice?`<div class="message-audio"><audio controls preload="metadata" src="${api.mediaUrl(voice.mediaId)}"></audio><span class="media-caption">Original voice message</span>${transcript?`<p class="voice-transcript">${esc(transcript)} <small>Approximate transcript</small></p>`:''}</div>`
+    const content=voice?`<div class="message-audio"><div class="audio-message-head"><span class="audio-wave" aria-hidden="true">${voiceWave()}</span><span><strong>Voice note</strong><small>Original recording</small></span></div><audio controls preload="metadata" src="${api.mediaUrl(voice.mediaId)}"></audio>${transcript?`<p class="voice-transcript">${esc(transcript)} <small>Approximate transcript</small></p>`:''}</div>`
       :image?`<img class="message-image" src="${api.mediaUrl(image.mediaId)}" alt="Shared photo">`
       :`<div class="bubble-text">${esc(presentedText(message,profile))}</div>${!mine&&adaptation?.text?`<details class="original-message"><summary>See original message</summary><p>${esc(message.originalText)}</p></details>`:''}`;
     const delivery=message.delivery?.[message.recipientId]?.status||'sent';
     return `<article class="message-row ${mine?'mine':'theirs'}"><div class="message-stack">
-      <div class="bubble ${mine?'bubble-mine':'bubble-theirs'}">${!mine?`<img class="message-avatar" src="${avatar(active?.profile)}" alt="">`:''}<div class="bubble-content">${content}</div></div>
+      <div class="bubble ${mine?'bubble-mine':'bubble-theirs'}">${!mine?avatar(active?.profile,active?.displayName,'message-avatar'):''}<div class="bubble-content">${content}</div></div>
       <div class="bubble-meta"><time datetime="${esc(message.createdAt)}">${time(message.createdAt)}</time>${mine?`<span class="delivery-status status-${delivery}">${delivery==='read'?'Seen':delivery==='delivered'?'Delivered':'Sent'} <span aria-hidden="true">${delivery==='read'?'✓✓':'✓'}</span></span>`:message.originalText&&!voice?`<button class="message-replay" data-action="replay-message" data-id="${esc(message.id)}" aria-label="Listen to adapted message">${playIcon}</button>`:''}</div>
     </div></article>`;
   }).join('');
@@ -68,7 +68,7 @@ export function renderFamily({profile,contacts,conversations,messages,activeCont
       <button class="add-contact-shortcut" data-action="open-settings">${plusIcon}<span>Add or manage people</span></button>
     </aside>
     <main class="conversation" aria-label="Active conversation">
-      ${active?`<header class="conversation-head"><button class="mobile-back" data-action="back-to-conversations" aria-label="Back to conversations">${backIcon}</button><img class="avatar" src="${avatar(active.profile)}" alt=""><div class="conversation-identity"><strong>${esc(active.displayName)}</strong><span>Conversation with ${esc(active.profile?.displayName||active.displayName)}</span></div><button class="secondary-btn profile-action" data-action="open-settings">${profileIcon}<span>Profile</span></button></header>
+      ${active?`<header class="conversation-head"><button class="mobile-back" data-action="back-to-conversations" aria-label="Back to conversations">${backIcon}</button>${avatar(active.profile,active.displayName)}<div class="conversation-identity"><strong>${esc(active.displayName)}</strong><span>Conversation with ${esc(active.profile?.displayName||active.displayName)}</span></div><button class="secondary-btn profile-action" data-action="open-settings">${profileIcon}<span>Profile</span></button></header>
       <div class="messages" id="message-list" aria-live="polite">${rows||`<div class="conversation-empty"><span class="empty-symbol">${chatIcon}</span><h2>Say hello to ${esc(active.displayName)}</h2><p>Your messages and voice notes will be kept together here.</p></div>`}</div>
       <div class="composer-area"><div class="composer-caption"><span>Message ${esc(active.displayName)}</span><span>Text or voice, your choice</span></div>${composer}</div>`
       :`<div class="conversation-empty"><span class="empty-symbol">${chatIcon}</span><h2>Choose someone to message</h2><p>Your conversations will appear here.</p><button class="primary-btn" data-action="open-settings">Add a contact</button></div>`}

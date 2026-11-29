@@ -41,7 +41,7 @@ async function bootstrap(){
     const profiles=await api.profiles();state.profiles=profiles;
     if(!profiles.length)throw new Error('No profiles are available.');
     const saved=sessionStorage.getItem('parivaar-profile');
-    const profile=profiles.find(item=>item.id===saved)||profiles[0];state.profile=profile;
+    const profile=profiles.find(item=>item.id===saved)||profiles.find(item=>item.preferences?.experience==='voice-first')||profiles[0];state.profile=profile;
     await loadWorkspace();
     if(!state.activeConversationId&&activeContact())await selectContact(activeContact().id,false);
     pollTimer=setInterval(()=>loadWorkspace({announceNew:true}),2500);
@@ -54,7 +54,7 @@ function render({preserveCapture=false}={}){
   const common={profile:state.profile,profiles:state.profiles,contacts:state.contacts,conversations:state.conversations,messages:state.messages,activeContactId:state.activeContactId,activeConversationId:state.activeConversationId,profileId:state.profile?.id,searchQuery:state.searchQuery,draftText:state.draftByConversation[draftKey(state.profile?.id,state.activeConversationId)]||'',mobileView:state.mobileView,voiceState:state.voiceState,isSpeaking:state.isSpeaking,sendingVoice:state.sendingVoice,transcript:state.transcript,recordingSeconds:state.recordingSeconds,currentAudioUrl:state.currentAudio,recognitionError:state.recognitionError};
   const body=state.mode==='standard'?renderFamily(common):renderMother(common);
   const profileOptions=state.profiles.map(profile=>`<option value="${esc(profile.id)}" ${profile.id===state.profile.id?'selected':''}>${esc(profile.displayName)}</option>`).join('');
-  const profilePhoto=state.profile.avatarMediaId?`/api/media/${encodeURIComponent(state.profile.avatarMediaId)}`:'/assets/avatar-fallback.svg';
+  const profilePhoto=state.profile.avatarMediaId?`<img class="topbar-avatar" src="/api/media/${encodeURIComponent(state.profile.avatarMediaId)}" alt="">`:`<span class="topbar-avatar avatar-monogram" style="--person-hue:${Array.from(String(state.profile.displayName||'?')).reduce((sum,char)=>sum+char.charCodeAt(0),0)%360}" aria-hidden="true">${esc(Array.from(String(state.profile.displayName||'?').trim())[0]||'?')}</span>`;
   const conversationMessages=state.messages.filter(message=>message.conversationId===state.activeConversationId);
   const newestMessageId=conversationMessages.at(-1)?.id||null;
   const shouldScroll=state.activeConversationId!==renderedConversationId||newestMessageId!==renderedLastMessageId;
@@ -62,7 +62,7 @@ function render({preserveCapture=false}={}){
     <header class="topbar">
       <a class="brand" href="/" aria-label="Parivaar Awaaz home"><span class="brand-mark">${brandIcon}</span><span class="brand-copy"><span class="brand-name">Parivaar Awaaz</span><span class="brand-tag">Communication without barriers.</span></span></a>
       <div class="topbar-tools">
-        <div class="profile-control"><img src="${profilePhoto}" alt=""><label><span>PROFILE</span><select id="profile-picker" aria-label="Switch profile">${profileOptions}</select></label><button class="profile-settings" data-action="open-settings" aria-label="Profile and preferences">${settingsIcon}</button></div>
+        <div class="profile-control">${profilePhoto}<label><span>PROFILE</span><select id="profile-picker" aria-label="Switch profile">${profileOptions}</select></label><button class="profile-settings" data-action="open-settings" aria-label="Profile and preferences">${settingsIcon}</button></div>
         <nav class="mode-switch" aria-label="Choose your experience"><span class="mode-label">EXPERIENCE</span><div class="mode-options"><button class="${state.mode==='standard'?'active':''}" data-action="switch-mode" data-mode="standard">Standard</button><button class="${state.mode==='voice-first'?'active':''}" data-action="switch-mode" data-mode="voice-first">Voice-first</button></div></nav>
       </div>
     </header>
@@ -173,6 +173,11 @@ root.addEventListener('click',async event=>{
     else if(action==='open-original'){const message=state.messages.find(item=>item.id===button.dataset.id);if(message)showToast(message.originalText||'This message has no text transcript.');}
   }catch(error){console.error(error);showToast(error.message||'Something went wrong.');}
 });
+for(const audioEvent of ['play','pause','ended'])root.addEventListener(audioEvent,event=>{
+  if(!(event.target instanceof HTMLAudioElement))return;
+  const player=event.target.closest('.message-audio, .voice-message-focus');
+  player?.classList.toggle('audio-playing',audioEvent==='play');
+},true);
 root.addEventListener('input',event=>{
   if(event.target.id==='conversation-search'){state.searchQuery=event.target.value;const start=event.target.selectionStart;render();const replacement=document.getElementById('conversation-search');replacement?.focus();replacement?.setSelectionRange(start,start);}
   if(event.target.id==='family-text'&&state.activeConversationId)state.draftByConversation[draftKey(state.profile.id,state.activeConversationId)]=event.target.value;
