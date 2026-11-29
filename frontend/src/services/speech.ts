@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { configureHindiUtterance, readVoices, selectHindiVoice, waitForHindiVoice, voiceLanguage } from './speech-voices.mjs';
 let activeRecognition = null;
 let activeStream = null;
 let activeRecorder = null;
@@ -7,61 +8,85 @@ let activeSpeechFinish = null;
 let speechTimer = null;
 let speechRequestId = 0;
 let speechVoices = [];
+let lastSpeechError = null;
+const speechDiagnosticListeners = new Set();
 let chunks = [];
 let transcriptText = '';
 
 const synthesis = () => window.speechSynthesis;
 
-function refreshVoices() {
-  speechVoices = synthesis()?.getVoices?.() || [];
-  return speechVoices;
-}
-
-if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-  refreshVoices();
-  const onVoicesChanged = refreshVoices;
-  if (window.speechSynthesis.addEventListener) window.speechSynthesis.addEventListener('voiceschanged', onVoicesChanged);
-  else window.speechSynthesis.onvoiceschanged = onVoicesChanged;
-}
-
-function hindiVoice() {
-  const voices = refreshVoices();
-  return voices.find(voice => voice.lang?.toLowerCase() === 'hi-in')
-    || voices.find(voice => voice.lang?.toLowerCase().startsWith('hi-'))
-    || null;
-}
-
-function waitForHindiVoice(timeoutMs = 5000) {
-  if (hindiVoice()) return Promise.resolve(true);
-  const engine = synthesis();
-  if (!engine) return Promise.resolve(false);
-  return new Promise(resolve => {
-    let settled = false;
-    let pollTimer = null;
-    let timeoutTimer = null;
-    const finish = available => {
-      if (settled) return;
-      settled = true;
-      clearInterval(pollTimer);
-      clearTimeout(timeoutTimer);
-      if (engine.addEventListener) engine.removeEventListener?.('voiceschanged', checkVoices);
-      resolve(available);
-    };
-    const checkVoices = () => {
-      if (hindiVoice()) finish(true);
-    };
-    timeoutTimer = setTimeout(() => finish(Boolean(hindiVoice())), timeoutMs);
-    pollTimer = setInterval(checkVoices, 100);
-    if (engine.addEventListener) engine.addEventListener('voiceschanged', checkVoices);
-  });
-}
-
 function voiceDetails(voice) {
   return voice ? {
     name:voice.name || '(unnamed)',
     lang:voice.lang || '(unknown)',
+    default:Boolean(voice.default),
     localService:voice.localService ?? null,
   } : null;
+}
+
+function diagnosticSnapshot() {
+  const engine = typeof window !== 'undefined' ? synthesis() : null;
+  speechVoices = readVoices(engine);
+  const selected = selectHindiVoice(speechVoices);
+  return {
+    ttsAvailable:Boolean(engine && typeof engine.speak === 'function' && typeof engine.getVoices === 'function'),
+    voiceCount:speechVoices.length,
+    voices:speechVoices.flatMap(voice => { const details=voiceDetails(voice); return details ? [details] : []; }),
+    selectedHindiVoice:voiceDetails(selected),
+    selection:selected ? (voiceLanguage(selected) === 'hi-in' ? 'exact hi-IN' : 'alternate Hindi locale') : 'none exposed',
+    lastPlaybackError,
+  };
+}
+
+function publishSpeechDiagnostics(stage) {
+  const snapshot = diagnosticSnapshot();
+  if (stage) console.info('Parivaar Awaaz TTS diagnostics', { stage, ...snapshot });
+  speechDiagnosticListeners.forEach(listener => listener(snapshot));
+  return snapshot;
+}
+
+function refreshVoices(stage) {
+  speechVoices = readVoices(typeof window !== 'undefined' ? synthesis() : null);
+  if (stage) publishSpeechDiagnostics(stage);
+  return speechVoices;
+}
+
+function onVoicesChanged() { refreshVoices('voiceschanged'); }
+
+if (typeof window !== 'undefined' && synthesis()) {
+  const engine = synthesis();
+  if (engine.addEventListener) engine.addEventListener('voiceschanged', onVoicesChanged);
+  else {
+    const previous = engine.onvoiceschanged;
+    engine.onvoiceschanged = event => { previous?.call(engine, event); onVoicesChanged(); };
+  }
+  refreshVoices('startup');
+}
+
+function hindiVoice() {
+  return selectHindiVoice(refreshVoices());
+}
+
+export function getSpeechDiagnostics() { return diagnosticSnapshot(); }
+
+export function subscribeSpeechDiagnostics(listener) {
+  speechDiagnosticListeners.add(listener);
+  listener(diagnosticSnapshot());
+  return () => speechDiagnosticListeners.delete(listener);
+}
+
+export async function prepareHindiVoice({ timeoutMs = 12000 } = {}) {
+  const engine = typeof window !== 'undefined' ? synthesis() : null;
+  const result = await waitForHindiVoice(engine, {
+    timeoutMs,
+    onVoices:voices => {
+      speechVoices = voices;
+      publishSpeechDiagnostics('voice-list-updated');
+    },
+  });
+  speechVoices = result.voices;
+  publishSpeechDiagnostics(`discovery-${result.reason}`);
+  return { ...result, diagnostics:diagnosticSnapshot() };
 }
 
 function finishSpeech(result, utterance) {
@@ -75,9 +100,10 @@ function finishSpeech(result, utterance) {
 }
 
 export function speechSupport() {
+  const diagnostics = diagnosticSnapshot();
   return {
-    tts: typeof window !== 'undefined' && 'speechSynthesis' in window,
-    hindiVoice: Boolean(hindiVoice()),
+    tts: diagnostics.ttsAvailable,
+    hindiVoice: Boolean(diagnostics.selectedHindiVoice),
     recognition: typeof window !== 'undefined' && !!(window.SpeechRecognition || window.webkitSpeechRecognition),
     recording: typeof navigator !== 'undefined' && !!(navigator.mediaDevices?.getUserMedia && window.MediaRecorder),
   };
@@ -88,10 +114,14 @@ export function speechSupport() {
  * current one, while callers receive a settled result even when it is canceled.
  */
 export async function speak(text: string, { lang = 'hi-IN', rate = 0.88 }: {lang?:string;rate?:number} = {}): Promise<{ok:boolean;status:string;reason?:string;voice?:ReturnType<typeof voiceDetails>}> {
-  if (!synthesis() || !text?.trim()) return { ok:false, status:'failed', reason:'unsupported' };
+  const engine = typeof window !== 'undefined' ? synthesis() : null;
+  if (!engine || typeof engine.speak !== 'function' || !text?.trim()) {
+    lastSpeechError = 'speech-synthesis-unavailable';
+    publishSpeechDiagnostics('playback-unavailable');
+    return { ok:false, status:'failed', reason:'speech-synthesis-unavailable' };
+  }
 
   const requestId = ++speechRequestId;
-  const engine = synthesis();
   if (activeUtterance) {
     const previous = activeUtterance;
     engine.cancel();
@@ -99,33 +129,45 @@ export async function speak(text: string, { lang = 'hi-IN', rate = 0.88 }: {lang
   }
 
   const normalizedLang = lang.toLowerCase();
-  if (normalizedLang === 'hi-in' && !hindiVoice()) await waitForHindiVoice();
+  const requestedHindi = /^hi(?:-|$)/i.test(normalizedLang);
+  let voice = requestedHindi ? hindiVoice() : null;
+  if (requestedHindi && !voice) {
+    const discovery = await prepareHindiVoice();
+    voice = discovery.voice;
+  }
   if (requestId !== speechRequestId) return { ok:false, status:'interrupted', reason:'interrupted' };
 
   const utterance = new SpeechSynthesisUtterance(text.trim());
-  const voice = normalizedLang === 'hi-in' ? hindiVoice() : null;
-  if (normalizedLang === 'hi-in' && !voice) {
-    const result = { ok:false, status:'no-voice', reason:'no-hindi-voice' };
-    console.warn('Parivaar Awaaz TTS: no Hindi voice available', { lang, triedForMs:5000 });
+  if (requestedHindi && !voice) {
+    const result = { ok:false, status:'no-voice', reason:'browser-does-not-expose-hindi-voice' };
+    console.warn('Parivaar Awaaz TTS: browser did not expose a Hindi voice', diagnosticSnapshot());
     return result;
   }
-  utterance.lang = lang;
-  utterance.rate = rate;
-  if (voice) utterance.voice = voice;
+  if (requestedHindi) configureHindiUtterance(utterance, voice, rate);
+  else { utterance.lang = lang; utterance.rate = rate; }
   const selectedVoice = voiceDetails(voice);
+  lastSpeechError = null;
   console.info('Parivaar Awaaz TTS: selected voice', selectedVoice || { name:'browser default', lang, localService:null });
+  publishSpeechDiagnostics('playback-requested');
 
   return new Promise(resolve => {
     activeUtterance = utterance;
     activeSpeechFinish = resolve;
-    utterance.onstart = () => console.info('Parivaar Awaaz TTS: speech started', selectedVoice);
+    utterance.onstart = () => {
+      console.info('Parivaar Awaaz TTS: speech started', selectedVoice);
+      publishSpeechDiagnostics('speech-started');
+    };
     utterance.onend = () => {
       console.info('Parivaar Awaaz TTS: utterance completed', selectedVoice);
+      publishSpeechDiagnostics('utterance-completed');
       finishSpeech({ ok:true, status:'completed', voice:selectedVoice }, utterance);
     };
     utterance.onerror = event => {
-      const result = { ok:false, status:'failed', reason:event.error || 'speech-error', voice:selectedVoice };
-      console.error('Parivaar Awaaz TTS: synthesis failed', result);
+      const error = event.error || 'speech-error';
+      lastSpeechError = error;
+      const result = { ok:false, status:'failed', reason:error, voice:selectedVoice };
+      console.error('Parivaar Awaaz TTS: browser playback error', { ...result, diagnostics:diagnosticSnapshot() });
+      publishSpeechDiagnostics('playback-error');
       finishSpeech(result, utterance);
     };
     const timeoutMs = Math.min(45000, Math.max(12000, Math.ceil(text.length * 260 / rate)));
@@ -133,14 +175,19 @@ export async function speak(text: string, { lang = 'hi-IN', rate = 0.88 }: {lang
       if (activeUtterance !== utterance) return;
       engine.cancel();
       const result = { ok:false, status:'failed', reason:'timeout', voice:selectedVoice };
-      console.error('Parivaar Awaaz TTS: synthesis failed', result);
+      lastSpeechError = 'timeout';
+      console.error('Parivaar Awaaz TTS: browser playback error', { ...result, diagnostics:diagnosticSnapshot() });
+      publishSpeechDiagnostics('playback-timeout');
       finishSpeech(result, utterance);
     }, timeoutMs);
     try {
       engine.speak(utterance);
     } catch (error) {
-      const result = { ok:false, status:'failed', reason:error.name || 'speech-error', voice:selectedVoice };
-      console.error('Parivaar Awaaz TTS: synthesis failed', result);
+      const reason = error.name || 'speech-error';
+      const result = { ok:false, status:'failed', reason, voice:selectedVoice };
+      lastSpeechError = reason;
+      console.error('Parivaar Awaaz TTS: browser playback error', { ...result, diagnostics:diagnosticSnapshot() });
+      publishSpeechDiagnostics('playback-error');
       finishSpeech(result, utterance);
     }
   });

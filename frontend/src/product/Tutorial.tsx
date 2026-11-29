@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { speak, speechSupport, stopSpeaking } from '../services/speech.js';
+import { getSpeechDiagnostics, prepareHindiVoice, speak, speechSupport, stopSpeaking, subscribeSpeechDiagnostics } from '../services/speech.js';
 import './Tutorial.css';
 
 type Chapter = { title:string; short:string; narration:string[]; steps:string[]; visual:'profile'|'family'|'conversation'|'record'|'listen'|'reply'; videoStart:number };
+type SpeechDiagnostics = { ttsAvailable:boolean; voiceCount:number; voices:{name:string;lang:string;default:boolean;localService:boolean|null}[]; selectedHindiVoice:{name:string;lang:string;default:boolean;localService:boolean|null}|null; selection:string; lastPlaybackError:string|null };
 const chapters:Chapter[]=[
   {title:'अपनी प्रोफ़ाइल बनाएँ',short:'पहचान',narration:['अपना नाम लिखें, ताकि परिवार आपको पहचान सके।','चाहें तो अपनी फ़ोटो जोड़ें। फिर शुरू करें दबाएँ।'],steps:['अपना नाम लिखें','फ़ोटो चाहें तो जोड़ें','शुरू करें दबाएँ'],visual:'profile',videoStart:0},
   {title:'परिवार से जुड़ें',short:'जुड़ें',narration:['अपना परिवार कोड बातचीत सूची में मिलेगा।','उसे अपने परिवार के सदस्य को भेजें। उनका कोड डालकर बातचीत शुरू करें।'],steps:['अपना कोड कॉपी करें','परिवार से उनका कोड लें','कोड डालकर बातचीत शुरू करें'],visual:'family',videoStart:18},
@@ -15,14 +16,36 @@ const chapters:Chapter[]=[
 export function Tutorial({onClose,videoSrc,captionSrc}:{onClose:()=>void;videoSrc?:string;captionSrc?:string}){
   const [index,setIndex]=useState(()=>Math.max(0,Math.min(chapters.length-1,Number(sessionStorage.getItem('parivaar-tutorial-chapter')||0))));
   const [playing,setPlaying]=useState(false),[paused,setPaused]=useState(false),[muted,setMuted]=useState(false),[caption,setCaption]=useState(-1),[speechNotice,setSpeechNotice]=useState(''),[practice,setPractice]=useState(false),[practiceState,setPracticeState]=useState<'ready'|'recording'|'review'|'sent'>('ready');
+  const [speechDiagnostics,setSpeechDiagnostics]=useState<SpeechDiagnostics>(()=>getSpeechDiagnostics() as SpeechDiagnostics),[voiceReadiness,setVoiceReadiness]=useState<'discovering'|'ready'|'unavailable'>(()=>getSpeechDiagnostics().selectedHindiVoice?'ready':'discovering');
   const run=useRef(0),video=useRef<HTMLVideoElement>(null),screen=useRef<HTMLElement>(null);
   const chapter=chapters[index];
   useEffect(()=>{sessionStorage.setItem('parivaar-tutorial-chapter',String(index));},[index]);
   useEffect(()=>()=>{run.current++;stopSpeaking();},[]);
+  useEffect(()=>{
+    let mounted=true;
+    const unsubscribe=subscribeSpeechDiagnostics((diagnostics:SpeechDiagnostics)=>{
+      if(!mounted)return;
+      setSpeechDiagnostics(diagnostics);
+      if(diagnostics.selectedHindiVoice){setVoiceReadiness('ready');setSpeechNotice('');}
+    });
+    setVoiceReadiness('discovering');
+    void prepareHindiVoice().then(result=>{
+      if(!mounted)return;
+      const current=getSpeechDiagnostics() as SpeechDiagnostics;
+      setSpeechDiagnostics(current);
+      setVoiceReadiness(current.selectedHindiVoice?'ready':'unavailable');
+      if(!current.selectedHindiVoice)setSpeechNotice(result.reason==='unsupported'?'इस ब्राउज़र में speechSynthesis उपलब्ध नहीं है। वेबसाइट को हिन्दी आवाज़ों की सूची नहीं मिल सकती।':`वेबसाइट को हिन्दी आवाज़ नहीं मिली (${current.voiceCount} आवाज़ें मिलीं)। नीचे आवाज़ जाँच विवरण देखें।`);
+    });
+    return()=>{mounted=false;unsubscribe();};
+  },[]);
   useEffect(()=>{screen.current?.focus();const closeOnEscape=(event:KeyboardEvent)=>{if(event.key==='Escape'){stop();onClose();}};window.addEventListener('keydown',closeOnEscape);return()=>window.removeEventListener('keydown',closeOnEscape);},[]);
   useEffect(()=>{setCaption(-1);setSpeechNotice('');if(video.current&&videoSrc)video.current.currentTime=chapter.videoStart;},[index,chapter.videoStart,videoSrc]);
 
   async function play(){
+    if(voiceReadiness!=='ready'){
+      setSpeechNotice(voiceReadiness==='discovering'?'हिन्दी आवाज़ों की सूची जाँची जा रही है। थोड़ी देर में फिर कोशिश करें।':'वेबसाइट को हिन्दी आवाज़ नहीं मिली। मूल लिखे हुए निर्देश और दृश्य उपलब्ध हैं।');
+      return;
+    }
     const id=++run.current;setPlaying(true);setPaused(false);setSpeechNotice('');
     if(muted){setPlaying(false);return;}
     for(let i=0;i<chapter.narration.length;i++){
@@ -30,8 +53,8 @@ export function Tutorial({onClose,videoSrc,captionSrc}:{onClose:()=>void;videoSr
       setCaption(i);
       const result=await speak(chapter.narration[i],{lang:'hi-IN',rate:.88});
       if(id!==run.current)return;
-      if(result.status==='no-voice'){setSpeechNotice('इस उपकरण में हिन्दी आवाज़ उपलब्ध नहीं है। आप लिखे हुए निर्देश और दृश्य देख सकते हैं।');break;}
-      if(result.status==='failed'){setSpeechNotice(speechSupport().tts?'हिन्दी में सुनाना शुरू नहीं हो सका। लिखे हुए निर्देश और दृश्य उपलब्ध हैं।':'इस ब्राउज़र में बोलकर सुनाने की सुविधा नहीं है। लिखे हुए निर्देश और दृश्य उपलब्ध हैं।');break;}
+      if(result.status==='no-voice'){setSpeechNotice(`वेबसाइट को हिन्दी आवाज़ नहीं मिली (${getSpeechDiagnostics().voiceCount} आवाज़ें सूचीबद्ध हैं)। यह Android TTS इंस्टॉल न होने का प्रमाण नहीं है।`);setVoiceReadiness('unavailable');break;}
+      if(result.status==='failed'){setSpeechNotice(speechSupport().tts?`ब्राउज़र हिन्दी आवाज़ नहीं चला सका (${result.reason||'unknown error'}). आवाज़ जाँच विवरण देखें।`:'इस ब्राउज़र में speechSynthesis उपलब्ध नहीं है। लिखे हुए निर्देश और दृश्य उपलब्ध हैं।');break;}
     }
     if(id===run.current){setPlaying(false);setPaused(false);setCaption(-1);}
   }
@@ -52,10 +75,11 @@ export function Tutorial({onClose,videoSrc,captionSrc}:{onClose:()=>void;videoSr
           {videoSrc&&!practice?<video ref={video} className="tutorial-video" controls playsInline preload="metadata"><source src={videoSrc}/>{captionSrc&&<track kind="captions" src={captionSrc} srcLang="hi" label="हिन्दी" default/>}आपका ब्राउज़र यह वीडियो नहीं चला सकता।</video>:<ProductDemo kind={chapter.visual} practice={practice} state={practiceState} onPractice={practiceAction}/>}
           <div className="demo-caption" aria-live="polite">{caption>=0?chapter.narration[caption]:chapter.steps[0]}</div>
         </div>
-        <div className="tutorial-controls"><div className="tutorial-chapter-title"><h2>{chapter.title}</h2><p>{chapter.steps.join(' · ')}</p></div><div className="tutorial-actions"><button className="tutorial-icon" onClick={()=>void play()} aria-label="अध्याय फिर सुनें" title="फिर सुनें">↺</button>{playing?(paused?<button className="tutorial-play" onClick={resume}>▶ जारी रखें</button>:<button className="tutorial-play" onClick={pause}>Ⅱ रोकें</button>):<button className="tutorial-play" onClick={()=>void play()}>▶ सुनें</button>}<button className={`tutorial-icon ${muted?'muted':''}`} onClick={toggleMute} aria-label={muted?'आवाज़ चालू करें':'आवाज़ बंद करें'} title={muted?'आवाज़ चालू करें':'आवाज़ बंद करें'}>{muted?'◌':'♫'}</button></div></div>
+        <div className="tutorial-controls"><div className="tutorial-chapter-title"><h2>{chapter.title}</h2><p>{chapter.steps.join(' · ')}</p></div><div className="tutorial-actions"><button className="tutorial-icon" disabled={voiceReadiness!=='ready'} onClick={()=>void play()} aria-label="अध्याय फिर सुनें" title="फिर सुनें">↺</button>{playing?(paused?<button className="tutorial-play" onClick={resume}>▶ जारी रखें</button>:<button className="tutorial-play" onClick={pause}>Ⅱ रोकें</button>):<button className="tutorial-play" disabled={voiceReadiness!=='ready'} onClick={()=>void play()}>{voiceReadiness==='discovering'?'हिन्दी आवाज़ जाँच रहे हैं…':voiceReadiness==='unavailable'?'हिन्दी आवाज़ नहीं मिली':'▶ सुनें'}</button>}<button className={`tutorial-icon ${muted?'muted':''}`} onClick={toggleMute} aria-label={muted?'आवाज़ चालू करें':'आवाज़ बंद करें'} title={muted?'आवाज़ चालू करें':'आवाज़ बंद करें'}>{muted?'◌':'♫'}</button></div></div>
         {speechNotice&&<p className="tutorial-notice" role="status">{speechNotice}</p>}
         <div className="tutorial-bottom"><button className="button secondary" disabled={index===0} onClick={()=>move(index-1)}>← पिछला</button><div className="tutorial-dots" aria-label={`अध्याय ${index+1} में से ${chapters.length}`}>{chapters.map((item,i)=><button key={item.short} aria-label={`अध्याय ${i+1}: ${item.title}`} className={i===index?'selected':''} onClick={()=>move(i)}/>)}</div><button className="button primary" disabled={index===chapters.length-1} onClick={()=>move(index+1)}>अगला →</button></div>
         <div className="tutorial-caption" aria-live="polite"><span>साथ-साथ समझें</span>{chapter.narration[caption<0?0:caption]}</div>
+        <details className="speech-diagnostics"><summary>आवाज़ जाँच विवरण</summary><div><p><b>speechSynthesis:</b> {speechDiagnostics.ttsAvailable?'उपलब्ध':'उपलब्ध नहीं'} · <b>सूची में आवाज़ें:</b> {speechDiagnostics.voiceCount}</p><p><b>चुनी हिन्दी आवाज़:</b> {speechDiagnostics.selectedHindiVoice?`${speechDiagnostics.selectedHindiVoice.name} · ${speechDiagnostics.selectedHindiVoice.lang} · default ${speechDiagnostics.selectedHindiVoice.default}`:'कोई hi-* voice browser को नहीं मिली'}</p><p><b>चयन:</b> {speechDiagnostics.selection}</p><ul>{speechDiagnostics.voices.map((voice,i)=><li key={`${voice.name}-${voice.lang}-${i}`}>{voice.name} · {voice.lang} · default {String(voice.default)} · localService {String(voice.localService)}</li>)}</ul><p><b>पिछली playback error:</b> {speechDiagnostics.lastPlaybackError||'कोई नहीं'}</p></div></details>
       </section>
     </div>
   </main>;
