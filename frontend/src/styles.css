@@ -85,3 +85,5 @@
   .mode-voice .composer-expanded{max-height:38dvh}
   .app-footer{height:11px;min-height:11px;flex-basis:11px}
 }
+@media(max-width:680px){.help-trigger{min-height:31px;padding:0 8px;font-size:8px}}
+@media(max-width:390px){.help-trigger{padding:0 6px;font-size:8px}.topbar-actions{gap:3px}}
