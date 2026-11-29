@@ -19,3 +19,69 @@
 .photo-picker{display:grid;gap:6px;color:#825c35!important}
 .photo-picker input{max-width:100%;font-size:10px}
 .photo-picker small{overflow:hidden;color:#8c7d69;font-size:9px;text-overflow:ellipsis}
+.audio-message{min-width:0;max-width:100%;overflow:hidden}
+
+/* Conversation geometry: the message history owns the flexible height. */
+.app-frame{height:100dvh;min-height:0;overflow:hidden}
+.workspace{grid-template-rows:minmax(0,1fr);overflow:hidden}
+.conversation-panel{height:100%;min-height:0;overflow:hidden}
+.chat-header{height:56px;min-height:56px;flex:0 0 56px}
+.voice-panel .chat-header{background:#f6efe3;border-bottom-color:#e5d6c0}
+.voice-hero{display:none}
+.messages-area{height:0;min-height:0;flex:1 1 0%;overflow-x:hidden;overflow-y:auto;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y;scroll-padding-block:14px}
+.messages-area>*{min-width:0;max-width:100%}
+.composer{flex:0 0 auto;min-height:0}
+.mode-voice .composer{padding:7px clamp(12px,3vw,28px) 9px;background:#f4ead9;border-top:1px solid #e6d4bb}
+.mode-voice .compose-form{min-height:49px;gap:12px}
+.mode-voice .dock-prompt{min-width:0;flex:1}
+.dock-prompt strong,.dock-prompt small{display:block}
+.dock-prompt strong{color:#254332;font:600 13px/1.35 var(--hindi)}
+.dock-prompt small{margin-top:2px;color:#807766;font:400 9px/1.4 var(--hindi)}
+.mode-voice .record-button{width:auto;min-width:112px;height:46px;min-height:46px;padding:0 15px;border-radius:7px 16px 16px 7px;background:#e8832a;border-color:#e8832a;color:#26352d;font:600 14px var(--hindi);box-shadow:0 4px 10px #e8832a28}
+.record-button>span{width:19px;height:21px;display:grid;place-items:center}
+.record-button svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.mode-voice .record-button span{color:#fffaf1}
+.mode-voice .voice-note{display:none}
+.mode-voice .capture-bar,.mode-voice .review-bar{background:#fff5e5}
+.mode-voice .composer-expanded{max-height:min(42dvh,340px);overflow-x:hidden;overflow-y:auto;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y}
+.mode-voice .composer-expanded .review-bar{width:100%}
+.audio-message audio{display:block;width:min(100%,380px);height:42px}
+.message{flex:0 0 auto;max-width:100%;margin-bottom:2px}
+.message-grouped{margin-top:-9px;padding-top:8px}
+.message-grouped .message-author .avatar,.message-grouped .message-author>span{visibility:hidden}
+.message-grouped .message-author{min-height:10px;margin-bottom:3px}
+.messages-area:has(.message){justify-content:flex-start}
+.conversation-empty{flex:1 0 auto;align-self:center}
+.offline-banner{flex:0 0 auto}
+@media(max-width:850px){.app-frame{min-height:0}.voice-hero{display:none}}
+@media(max-width:680px){
+  html,body,#root{height:100%;height:100dvh;min-height:0;overflow:hidden}
+  .app-frame{height:100dvh;min-height:0;padding:max(6px,env(safe-area-inset-top)) 7px 0;gap:5px}
+  .topbar{min-height:52px;gap:3px}
+  .workspace{height:0;min-height:0;flex:1 1 0%;grid-template-rows:minmax(0,1fr)}
+  .conversation-panel{height:100%;min-height:0}
+  .chat-header{height:50px;min-height:50px;flex-basis:50px;padding-inline:9px}
+  .messages-area{height:0;min-height:0;flex:1 1 0%;padding:10px 9px;gap:8px}
+  .message{width:min(94%,530px);padding:8px 10px;margin-bottom:1px}
+  .message-text{font-size:16px;line-height:1.55}
+  .mode-voice .message{width:min(96%,560px);padding:9px 11px}
+  .mode-voice .message-text{font-size:18px;line-height:1.55}
+  .composer{padding:7px 8px max(7px,env(safe-area-inset-bottom))}
+  .mode-voice .composer{padding:6px 10px max(8px,env(safe-area-inset-bottom))}
+  .mode-voice .compose-form{min-height:45px;gap:8px}
+  .mode-voice .record-button{min-width:104px;height:43px;min-height:43px;padding-inline:12px;font-size:13px}
+  .dock-prompt strong{font-size:12px}
+  .dock-prompt small{font-size:8px}
+  .mode-voice .composer-expanded{max-height:min(40dvh,290px)}
+  .audio-message audio{width:100%;height:42px}
+  .app-footer{height:13px;min-height:13px;flex-basis:13px}
+  .composer-expanded .review-actions{position:sticky;bottom:-1px;padding-top:5px;background:#fff1df}
+}
+@media(max-height:620px){
+  .app-frame{gap:4px}
+  .topbar{min-height:46px}
+  .brand-icon{width:35px;height:35px}
+  .chat-header{height:48px;min-height:48px;flex-basis:48px}
+  .mode-voice .composer-expanded{max-height:38dvh}
+  .app-footer{height:11px;min-height:11px;flex-basis:11px}
+}
