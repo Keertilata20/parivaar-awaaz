@@ -34,7 +34,7 @@ function diagnosticSnapshot() {
     voices:speechVoices.flatMap(voice => { const details=voiceDetails(voice); return details ? [details] : []; }),
     selectedHindiVoice:voiceDetails(selected),
     selection:selected ? (voiceLanguage(selected) === 'hi-in' ? 'exact hi-IN' : 'alternate Hindi locale') : 'none exposed',
-    lastPlaybackError,
+    lastPlaybackError:lastSpeechError,
   };
 }
 
