@@ -82,6 +82,20 @@ The optional rewriting endpoint is disabled unless configured. Core profile mana
 
 **Requirements:** Node.js 20.19 or later.
 
+### Quick start with Docker Compose
+
+With Docker Desktop running, clone the public repository and run one command from the repository root:
+
+```bash
+docker compose up --build
+```
+
+Open <http://localhost:3000>. Compose builds the React frontend and starts the Node.js API/static server together, maps port `3000:3000`, and mounts the named `parivaar-data` volume at `/data`. On a fresh volume, the app initializes synthetic Aarav and Mira demo profiles and a sample conversation. Choose one of the profiles in the app to enter the conversation screen. No `.env` file or API key is required; optional rewrite variables default to empty values. Compose includes a health check against `/api/health`.
+
+To stop the foreground service, press `Ctrl+C`; `docker compose down` stops and removes the container while keeping the named data volume.
+
+`.env.example` documents optional rewrite settings and contains no credentials. `.gitignore` excludes `.env` and `.env.*` files other than `.env.example`; `.dockerignore` excludes local `data/`, all private `.env*` files, tests, and other non-runtime content from the Docker build context.
+
 Clone the repository and install dependencies:
 
 ```bash

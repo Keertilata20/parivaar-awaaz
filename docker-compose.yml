@@ -7,9 +7,16 @@ services:
       - parivaar-data:/data
     environment:
       PORT: 3000
+      DATA_DIR: /data
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
       LLM_MODEL: ${LLM_MODEL:-}
-      ENABLE_DEMO_PROFILES: ${ENABLE_DEMO_PROFILES:-false}
+      ENABLE_DEMO_PROFILES: ${ENABLE_DEMO_PROFILES:-true}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:' + process.env.PORT + '/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 volumes:
   parivaar-data:
