@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { getSpeechDiagnostics, prepareHindiVoice, speak, speechSupport, stopSpeaking, subscribeSpeechDiagnostics } from '../services/speech.js';
+import { HINDI_TTS_UNAVAILABLE_MESSAGE } from '../services/speech-voices.mjs';
 import './Tutorial.css';
 
 type Chapter = { title:string; short:string; narration:string[]; steps:string[]; visual:'profile'|'family'|'conversation'|'record'|'listen'|'reply'; videoStart:number };
@@ -29,12 +30,12 @@ export function Tutorial({onClose,videoSrc,captionSrc}:{onClose:()=>void;videoSr
       if(diagnostics.selectedHindiVoice){setVoiceReadiness('ready');setSpeechNotice('');}
     });
     setVoiceReadiness('discovering');
-    void prepareHindiVoice().then(result=>{
+    void prepareHindiVoice().then(()=>{
       if(!mounted)return;
       const current=getSpeechDiagnostics() as SpeechDiagnostics;
       setSpeechDiagnostics(current);
       setVoiceReadiness(current.selectedHindiVoice?'ready':'unavailable');
-      if(!current.selectedHindiVoice)setSpeechNotice(result.reason==='unsupported'?'इस ब्राउज़र में speechSynthesis उपलब्ध नहीं है। वेबसाइट को हिन्दी आवाज़ों की सूची नहीं मिल सकती।':`वेबसाइट को हिन्दी आवाज़ नहीं मिली (${current.voiceCount} आवाज़ें मिलीं)। नीचे आवाज़ जाँच विवरण देखें।`);
+      if(!current.selectedHindiVoice)setSpeechNotice(HINDI_TTS_UNAVAILABLE_MESSAGE);
     });
     return()=>{mounted=false;unsubscribe();};
   },[]);
@@ -43,7 +44,7 @@ export function Tutorial({onClose,videoSrc,captionSrc}:{onClose:()=>void;videoSr
 
   async function play(){
     if(voiceReadiness!=='ready'){
-      setSpeechNotice(voiceReadiness==='discovering'?'हिन्दी आवाज़ों की सूची जाँची जा रही है। थोड़ी देर में फिर कोशिश करें।':'वेबसाइट को हिन्दी आवाज़ नहीं मिली। मूल लिखे हुए निर्देश और दृश्य उपलब्ध हैं।');
+      setSpeechNotice(voiceReadiness==='discovering'?'हिन्दी आवाज़ों की सूची जाँची जा रही है। थोड़ी देर में फिर कोशिश करें।':HINDI_TTS_UNAVAILABLE_MESSAGE);
       return;
     }
     const id=++run.current;setPlaying(true);setPaused(false);setSpeechNotice('');
@@ -53,7 +54,7 @@ export function Tutorial({onClose,videoSrc,captionSrc}:{onClose:()=>void;videoSr
       setCaption(i);
       const result=await speak(chapter.narration[i],{lang:'hi-IN',rate:.88});
       if(id!==run.current)return;
-      if(result.status==='no-voice'){setSpeechNotice(`वेबसाइट को हिन्दी आवाज़ नहीं मिली (${getSpeechDiagnostics().voiceCount} आवाज़ें सूचीबद्ध हैं)। यह Android TTS इंस्टॉल न होने का प्रमाण नहीं है।`);setVoiceReadiness('unavailable');break;}
+      if(result.status==='no-voice'){setSpeechNotice(HINDI_TTS_UNAVAILABLE_MESSAGE);setVoiceReadiness('unavailable');break;}
       if(result.status==='failed'){setSpeechNotice(speechSupport().tts?`ब्राउज़र हिन्दी आवाज़ नहीं चला सका (${result.reason||'unknown error'}). आवाज़ जाँच विवरण देखें।`:'इस ब्राउज़र में speechSynthesis उपलब्ध नहीं है। लिखे हुए निर्देश और दृश्य उपलब्ध हैं।');break;}
     }
     if(id===run.current){setPlaying(false);setPaused(false);setCaption(-1);}

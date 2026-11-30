@@ -48,6 +48,14 @@ test('a browser that exposes no Hindi voice times out without selecting English'
   assert.equal(result.voices.length,1);
 });
 
+test('missing Hindi TTS gives device-setting guidance and clarifies voice messaging remains available',async()=>{
+  const {HINDI_TTS_UNAVAILABLE_MESSAGE}=await helperPromise;
+  assert.match(HINDI_TTS_UNAVAILABLE_MESSAGE,/ब्राउज़र या डिवाइस में हिन्दी टेक्स्ट-टू-स्पीच आवाज़ उपलब्ध नहीं है/);
+  assert.match(HINDI_TTS_UNAVAILABLE_MESSAGE,/डिवाइस की भाषा और स्पीच सेटिंग में हिन्दी आवाज़ जोड़ें या चालू करें/);
+  assert.match(HINDI_TTS_UNAVAILABLE_MESSAGE,/लिखे निर्देश/);
+  assert.match(HINDI_TTS_UNAVAILABLE_MESSAGE,/आवाज़ संदेश भेजना और मूल रिकॉर्डिंग सुनना फिर भी उपलब्ध हैं/);
+});
+
 test('Hindi utterances explicitly carry hi-IN, rate and the selected voice',async()=>{
   const {configureHindiUtterance}=await helperPromise;
   const voice={name:'Google हिन्दी',lang:'hi-IN'};

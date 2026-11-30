@@ -1,3 +1,5 @@
+export const HINDI_TTS_UNAVAILABLE_MESSAGE = 'इस ब्राउज़र या डिवाइस में हिन्दी टेक्स्ट-टू-स्पीच आवाज़ उपलब्ध नहीं है। डिवाइस की भाषा और स्पीच सेटिंग में हिन्दी आवाज़ जोड़ें या चालू करें। लिखे निर्देश, आवाज़ संदेश भेजना और मूल रिकॉर्डिंग सुनना फिर भी उपलब्ध हैं।';
+
 export function voiceLanguage(voice) {
   return String(voice?.lang || '').trim().toLowerCase().replaceAll('_', '-');
 }

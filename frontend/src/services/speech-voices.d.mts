@@ -1,3 +1,4 @@
+export const HINDI_TTS_UNAVAILABLE_MESSAGE: string;
 export type BrowserVoice = { name?:string; lang?:string; default?:boolean; localService?:boolean };
 export function voiceLanguage(voice:BrowserVoice):string;
 export function selectHindiVoice(voices?:BrowserVoice[]):BrowserVoice|null;
