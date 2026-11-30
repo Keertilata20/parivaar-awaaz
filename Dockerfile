@@ -15,5 +15,4 @@ COPY --from=frontend-build /app/dist ./dist
 ENV DATA_DIR=/data
 ENV PORT=3000
 EXPOSE 3000
-VOLUME ["/data"]
 CMD ["node", "server.js"]
